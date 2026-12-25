@@ -26,7 +26,8 @@ pub struct App {
     pub footprint: u64,
 }
 
-fn pids() -> Vec<i32> {
+/// The numbers of all processes.
+pub fn pids() -> Vec<i32> {
     // SAFETY: a null buffer asks only for the number of processes.
     let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
     // Leave room for processes that start in between.
@@ -39,7 +40,8 @@ fn pids() -> Vec<i32> {
     pids
 }
 
-fn path_of(pid: i32) -> Option<PathBuf> {
+/// The program that a process runs.
+pub fn path_of(pid: i32) -> Option<PathBuf> {
     let mut buffer = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer has the length that is passed.
     let len = unsafe {
@@ -157,22 +159,32 @@ fn app_folder(path: &Path) -> Option<PathBuf> {
     found
 }
 
+/// What a program belongs to: an app with its helpers, or only itself.
+pub struct Group {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_app: bool,
+}
+
+pub fn group_of(program: &Path) -> Group {
+    let folder = app_folder(program);
+    let is_app = folder.is_some();
+    let path = folder.unwrap_or_else(|| program.to_path_buf());
+    let name = if is_app { path.file_stem() } else { path.file_name() };
+    Group { name: name.unwrap_or_default().to_string_lossy().into_owned(), path, is_app }
+}
+
 /// Groups processes by app, the largest first.
 pub fn apps(processes: Vec<Process>) -> Vec<App> {
     let mut groups: HashMap<PathBuf, App> = HashMap::new();
     for p in processes {
-        let folder = app_folder(&p.path);
-        let is_app = folder.is_some();
-        let path = folder.unwrap_or_else(|| p.path.clone());
-        let app = groups.entry(path.clone()).or_insert_with(|| {
-            let name = if is_app { path.file_stem() } else { path.file_name() };
-            App {
-                name: name.unwrap_or_default().to_string_lossy().into_owned(),
-                path,
-                is_app,
-                processes: Vec::new(),
-                footprint: 0,
-            }
+        let group = group_of(&p.path);
+        let app = groups.entry(group.path.clone()).or_insert_with(|| App {
+            name: group.name,
+            path: group.path,
+            is_app: group.is_app,
+            processes: Vec::new(),
+            footprint: 0,
         });
         app.footprint += p.footprint.unwrap_or(0);
         app.processes.push(p);

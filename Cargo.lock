@@ -1913,6 +1913,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "02b614978e47ce529faee66579f2b2fe19c94aa96d910a6a9a8043b2b02d8175"
 
 [[package]]
+name = "live"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "memory",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-wlan",
+ "objc2-foundation 0.3.2",
+ "serde_json",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2249,7 +2262,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
  "bitflags 2.13.2",
+ "block2 0.6.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.5",
 ]
 
@@ -2333,6 +2348,20 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-io-surface",
+]
+
+[[package]]
+name = "objc2-core-wlan"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c71e34919aba0d701380d911702455038a8a3587467fe0141d6a71501e7ffe48"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-security",
+ "objc2-security-foundation",
 ]
 
 [[package]]
@@ -2450,6 +2479,16 @@ dependencies = [
  "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "objc2-security-foundation"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ef76382e9cedd18123099f17638715cc3d81dba3637d4c0d39ab69df2ef345a5"
+dependencies = [
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
 ]
 
 [[package]]
@@ -3201,6 +3240,8 @@ version = "0.1.0"
 dependencies = [
  "clean",
  "libc",
+ "serde",
+ "serde_json",
  "store",
 ]
 
@@ -3363,6 +3404,7 @@ dependencies = [
  "eframe",
  "egui_plot",
  "libc",
+ "live",
  "memory",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -3382,10 +3424,12 @@ name = "storage-manager-menu"
 version = "0.1.0"
 dependencies = [
  "block2 0.6.2",
+ "live",
  "memory",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications 0.3.2",
+ "png",
  "scan",
  "shared",
  "store",
@@ -3397,6 +3441,7 @@ dependencies = [
 name = "store"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "memory",
  "rusqlite",
  "scan",

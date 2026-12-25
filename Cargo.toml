@@ -14,6 +14,7 @@ clean = { path = "crates/clean" }
 memory = { path = "crates/memory" }
 store = { path = "crates/store" }
 shared = { path = "crates/shared" }
+live = { path = "crates/live" }
 libc = "0.2"
 rayon = "1.12"
 
