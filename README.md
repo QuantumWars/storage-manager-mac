@@ -79,6 +79,19 @@ storage-manager live [--json]
 - It never asks for the admin password and never "frees RAM".
 - It sends nothing over the network.
 
+## What it costs
+
+Measured on an M1 Max, in percent of one of its ten cores:
+
+| Program | Processor | Memory |
+|---|---|---|
+| Menu bar, with four items and new figures every 5 seconds | about 0.6% | 19 MB |
+| Window on Overview | about 0.1% | 85 to 95 MB |
+| Window on Live | about 1.5% | a little more |
+
+The window is a program of its own, so closing it gives all of its memory back. A third
+of that is the picture of the window itself on a Retina display.
+
 ## Code
 
 | Crate | Purpose |
