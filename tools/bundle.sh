@@ -4,20 +4,26 @@
 #   tools/bundle.sh                 build and install
 #   tools/bundle.sh --dmg FOLDER    build a disk image in FOLDER, install nothing
 #
-# SIGN_IDENTITY picks a certificate. Without it, the first valid one is used.
+# SIGN_IDENTITY picks a certificate. Without it, the installed app gets the first
+# valid one. A disk image gets none, since a certificate for development names its
+# owner and their email address.
 set -euo pipefail
 
 dmg=""
 case "${1:-}" in
   "") ;;
   --dmg) dmg="${${2:?--dmg needs a folder}:A}" ;;
-  *) sed -n '2,7s/^# \{0,1\}//p' "$0"; exit 2 ;;
+  *) sed -n '2,9s/^# \{0,1\}//p' "$0"; exit 2 ;;
 esac
 cd "${0:A:h}/.."
 
 # On the internal disk, since an external one may be ExFAT, which is slow for a
 # build and can't hold a signed app.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/Library/Caches/storage-manager-build}"
+# Programs keep the paths of their source for error messages. Leave out the ones
+# that tell about this Mac.
+sep=$'\x1f'
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/home${sep}--remap-path-prefix=$PWD=/storage-manager"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 target="$HOME/Applications/Storage Manager.app"
 
@@ -68,7 +74,11 @@ plist "$menu/Contents/Info.plist" local.storage-manager.menu "Storage Manager Me
   storage-manager-menu "<key>LSUIElement</key><true/>"
 
 # The same certificate each time, so that macOS keeps Full Disk Access.
-identity=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk 'NR==1 && $2 ~ /^[0-9A-F]{40}$/ {print $2}')}
+identity=${SIGN_IDENTITY:-}
+if [[ -z "$identity" && -n "$dmg" ]]; then
+  identity=-
+fi
+identity=${identity:-$(security find-identity -v -p codesigning | awk 'NR==1 && $2 ~ /^[0-9A-F]{40}$/ {print $2}')}
 if [[ -z "$identity" ]]; then
   echo "No signing certificate was found, so macOS will ask for access after each build." >&2
   identity=-

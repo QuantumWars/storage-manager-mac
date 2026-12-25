@@ -15,9 +15,14 @@ tools/bundle.sh --dmg FOLDER    # make a disk image instead, and install nothing
 ```
 
 The first build takes some minutes, since it makes the programs as small as it can. The
-script signs with the first certificate it finds, or with the one in `SIGN_IDENTITY`. It
-puts the app together in a temporary folder, so only the installed copy is left. The
-app is not notarized, so on another Mac Gatekeeper asks before it opens.
+script signs the installed app with the first certificate it finds, or with the one in
+`SIGN_IDENTITY`. It puts the app together in a temporary folder, so only the installed
+copy is left.
+
+A disk image is signed without a certificate, and is attached to each
+[release](https://github.com/QuantumWars/storage-manager-mac/releases). The app in it is
+not notarized, so macOS blocks it the first time. To allow it, choose Open Anyway in
+System Settings, under Privacy & Security.
 
 Then turn on Full Disk Access for Storage Manager in System Settings, under Privacy &
 Security. Without it the app can't measure the data of Mail, Messages and many other
