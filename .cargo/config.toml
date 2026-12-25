@@ -1,0 +1,4 @@
+# The project lives on an ExFAT drive: build output belongs on the internal
+# APFS disk, where it is faster and can be signed.
+[build]
+target-dir = "/Users/doniel/Library/Caches/storage-manager-build"

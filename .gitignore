@@ -1,0 +1,7 @@
+/target
+.DS_Store
+._*
+.claude/
+*.db
+*.db-wal
+*.db-shm
