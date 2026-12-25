@@ -234,6 +234,34 @@ pub fn display_path(path: &Path) -> PathBuf {
     }
 }
 
+/// The category of a folder or a file, only by where it is.
+pub fn category_of(path: &Path, home: &Path) -> Category {
+    let (table, relative) = match path.strip_prefix(home) {
+        Ok(below) => (HOME, below),
+        Err(_) => (VOLUME, path.strip_prefix("/").unwrap_or(path)),
+    };
+    let is_in = |place: &str| {
+        let mut parts = relative.components();
+        Path::new(place).components().all(|c| {
+            parts
+                .next()
+                .is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(c.as_os_str()))
+        })
+    };
+    // The entry for the top of the table is always in it.
+    let place = table
+        .iter()
+        .filter(|(p, _)| is_in(p))
+        .max_by_key(|(p, _)| p.len());
+    let category = place.map_or(Category::SystemFiles, |(_, c)| *c);
+    match relative.components().next() {
+        Some(first) if category == Category::YourFiles => {
+            is_code_or_hidden_tool(first.as_os_str()).unwrap_or(category)
+        }
+        _ => category,
+    }
+}
+
 /// Splits the disk. `scan` must be of the whole Data volume.
 pub fn ledger(scan: &Scan, container: &Container, home: &Path) -> Ledger {
     let mut sorter = Sorter { totals: Vec::new() };
@@ -323,5 +351,25 @@ impl Node {
             }
         }
         copy
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn places_have_categories() {
+        let of = |path: &str| category_of(Path::new(path), Path::new("/Users/me"));
+        assert_eq!(of("/Users/me/Movies/a.mov"), Category::YourFiles);
+        assert_eq!(of("/Users/me/Library/caches/x"), Category::Caches);
+        assert_eq!(of("/Users/me/Library/Mail"), Category::AppData);
+        assert_eq!(of("/Users/me/.cargo/registry/src"), Category::Caches);
+        assert_eq!(of("/Users/me/.cargo/bin"), Category::DeveloperTools);
+        assert_eq!(of("/Users/me/.claude"), Category::AppData);
+        assert_eq!(of("/Applications/Xcode.app"), Category::Apps);
+        assert_eq!(of("/opt/homebrew/Cellar"), Category::DeveloperTools);
+        assert_eq!(of("/private/var/db"), Category::SystemFiles);
+        assert_eq!(of("/"), Category::SystemFiles);
     }
 }

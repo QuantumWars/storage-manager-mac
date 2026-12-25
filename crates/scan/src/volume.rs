@@ -107,15 +107,24 @@ pub fn snapshots() -> Vec<String> {
         .collect()
 }
 
-/// Free bytes at this moment, straight from the file system.
-pub fn free_now() -> io::Result<u64> {
+fn space() -> io::Result<libc::statfs> {
     // SAFETY: as in `data_device`.
     let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: as in `data_device`.
     if unsafe { libc::statfs(c"/System/Volumes/Data".as_ptr(), &raw mut fs) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(fs.f_bavail * u64::from(fs.f_bsize))
+    Ok(fs)
+}
+
+/// Free bytes at this moment, straight from the file system.
+pub fn free_now() -> io::Result<u64> {
+    space().map(|fs| fs.f_bavail * u64::from(fs.f_bsize))
+}
+
+/// Bytes in use at this moment, on all volumes that share the space.
+pub fn used_now() -> io::Result<u64> {
+    space().map(|fs| (fs.f_blocks - fs.f_bfree.min(fs.f_blocks)) * u64::from(fs.f_bsize))
 }
 
 /// Free bytes as Finder counts them, with what macOS would purge on demand.
