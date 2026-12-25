@@ -17,6 +17,30 @@ pub fn last_scan() -> PathBuf {
     home().join("Library/Application Support/Storage Manager/last-scan.bin")
 }
 
+pub fn settings() -> PathBuf {
+    database().with_file_name("settings.json")
+}
+
+fn wanted_page() -> PathBuf {
+    database().with_file_name("open-page")
+}
+
+/// Opens the main app at a page. The app may run already, and macOS hands no
+/// arguments to a running app, so the name of the page goes through a file.
+pub fn open_main_app_at(page: &str) {
+    let _ = std::fs::write(wanted_page(), page);
+    if let Some(app) = main_app() {
+        let _ = Command::new("/usr/bin/open").arg(app).spawn();
+    }
+}
+
+/// The page that the menu bar item asked for, once.
+pub fn take_wanted_page() -> Option<String> {
+    let page = std::fs::read_to_string(wanted_page()).ok()?;
+    let _ = std::fs::remove_file(wanted_page());
+    Some(page)
+}
+
 /// Tells if macOS lets this app read every folder. The file is one that only an
 /// app with Full Disk Access may open. It is opened and not read.
 pub fn has_full_disk_access() -> bool {

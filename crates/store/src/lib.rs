@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS app_memory (
     at INTEGER NOT NULL, app TEXT NOT NULL, bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS app_memory_by_app ON app_memory(app, at);
 CREATE INDEX IF NOT EXISTS app_memory_by_time ON app_memory(at);
+CREATE TABLE IF NOT EXISTS live (
+    at INTEGER PRIMARY KEY, seconds REAL NOT NULL, cpu REAL NOT NULL, gpu REAL NOT NULL,
+    received REAL NOT NULL, sent REAL NOT NULL, read REAL NOT NULL, written REAL NOT NULL,
+    celsius REAL, watts REAL, battery INTEGER);
+CREATE TABLE IF NOT EXISTS app_use (
+    day INTEGER NOT NULL, app TEXT NOT NULL, cpu REAL NOT NULL, read INTEGER NOT NULL,
+    written INTEGER NOT NULL, energy REAL NOT NULL, received INTEGER NOT NULL,
+    sent INTEGER NOT NULL, PRIMARY KEY (day, app)) WITHOUT ROWID;
 ";
 
 /// Folders smaller than this are not kept in the history.
@@ -39,8 +47,63 @@ const FOLDER_DEPTH: usize = 8;
 const SCANS_KEPT: i64 = 60;
 const MEMORY_DAYS: i64 = 30;
 const APP_DAYS: i64 = 7;
+const USE_DAYS: i64 = 90;
 
 pub struct Store(Connection);
+
+/// What the Mac did over some seconds that end at `at`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LiveSample {
+    pub at: i64,
+    pub seconds: f64,
+    /// Load of all cores, and of graphics, from 0 to 1.
+    pub cpu: f64,
+    pub gpu: f64,
+    /// Bytes in these seconds.
+    pub received: f64,
+    pub sent: f64,
+    pub read: f64,
+    pub written: f64,
+    pub celsius: Option<f64>,
+    pub watts: Option<f64>,
+    pub battery: Option<f64>,
+}
+
+/// What an app used over some time.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppUse {
+    pub app: String,
+    /// Seconds of processor time.
+    pub cpu: f64,
+    pub read: u64,
+    pub written: u64,
+    /// In joules.
+    pub energy: f64,
+    pub received: u64,
+    pub sent: u64,
+}
+
+/// How far local time is ahead of UTC, in seconds.
+fn offset(at: i64) -> i64 {
+    let mut tm = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: both pointers are valid, and a zeroed `tm` is a valid value.
+    unsafe {
+        libc::localtime_r(&raw const at, tm.as_mut_ptr());
+        tm.assume_init().tm_gmtoff
+    }
+}
+
+/// The number of the day in local time.
+pub fn today() -> i64 {
+    let at = now();
+    (at + offset(at)).div_euclid(86_400)
+}
+
+/// When this day began, as seconds since 1970.
+pub fn midnight() -> i64 {
+    let at = now();
+    at - (at + offset(at)).rem_euclid(86_400)
+}
 
 #[derive(Clone, Debug)]
 pub struct PastScan {
@@ -225,6 +288,8 @@ impl Store {
         let day = 86_400;
         self.0.execute("DELETE FROM memory WHERE at < ?", [now() - MEMORY_DAYS * day])?;
         self.0.execute("DELETE FROM app_memory WHERE at < ?", [now() - APP_DAYS * day])?;
+        self.0.execute("DELETE FROM live WHERE at < ?", [now() - MEMORY_DAYS * day])?;
+        self.0.execute("DELETE FROM app_use WHERE day < ?", [today() - USE_DAYS])?;
         Ok(())
     }
 
@@ -258,6 +323,85 @@ impl Store {
             all.entry(r.get(0)?).or_default().push((r.get(1)?, bytes));
         }
         Ok(all)
+    }
+
+    pub fn add_live(&self, s: &LiveSample) -> Result<()> {
+        self.0
+            .prepare_cached(
+                "INSERT OR REPLACE INTO live VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )?
+            .execute(params![
+                s.at, s.seconds, s.cpu, s.gpu, s.received, s.sent, s.read, s.written, s.celsius,
+                s.watts, s.battery
+            ])?;
+        Ok(())
+    }
+
+    /// Samples since `at`, with means over steps of `step` seconds.
+    pub fn live_since(&self, at: i64, step: i64) -> Result<Vec<LiveSample>> {
+        let mut q = self.0.prepare(
+            "SELECT max(at), sum(seconds), sum(cpu * seconds) / sum(seconds),
+                    sum(gpu * seconds) / sum(seconds), sum(received), sum(sent), sum(read),
+                    sum(written), avg(celsius), avg(watts), avg(battery)
+             FROM live WHERE at >= ? AND seconds > 0 GROUP BY at / ? ORDER BY at",
+        )?;
+        let rows = q.query_map([at, step.max(1)], |r| {
+            Ok(LiveSample {
+                at: r.get(0)?,
+                seconds: r.get(1)?,
+                cpu: r.get(2)?,
+                gpu: r.get(3)?,
+                received: r.get(4)?,
+                sent: r.get(5)?,
+                read: r.get(6)?,
+                written: r.get(7)?,
+                celsius: r.get(8)?,
+                watts: r.get(9)?,
+                battery: r.get(10)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Adds what apps used to the sums of the day.
+    pub fn add_use(&mut self, day: i64, apps: &[AppUse]) -> Result<()> {
+        let t = self.0.transaction()?;
+        {
+            let mut add = t.prepare_cached(
+                "INSERT INTO app_use VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(day, app) DO UPDATE SET
+                    cpu = cpu + excluded.cpu, read = read + excluded.read,
+                    written = written + excluded.written, energy = energy + excluded.energy,
+                    received = received + excluded.received, sent = sent + excluded.sent",
+            )?;
+            for a in apps {
+                add.execute(params![
+                    day, a.app, a.cpu, a.read as i64, a.written as i64, a.energy,
+                    a.received as i64, a.sent as i64
+                ])?;
+            }
+        }
+        t.commit()
+    }
+
+    /// Sums by app since a day, that day included.
+    pub fn use_since(&self, day: i64) -> Result<Vec<AppUse>> {
+        let mut q = self.0.prepare(
+            "SELECT app, sum(cpu), sum(read), sum(written), sum(energy), sum(received), sum(sent)
+             FROM app_use WHERE day >= ? GROUP BY app",
+        )?;
+        let rows = q.query_map([day], |r| {
+            Ok(AppUse {
+                app: r.get(0)?,
+                cpu: r.get(1)?,
+                read: r.get::<_, i64>(2)? as u64,
+                written: r.get::<_, i64>(3)? as u64,
+                energy: r.get(4)?,
+                received: r.get::<_, i64>(5)? as u64,
+                sent: r.get::<_, i64>(6)? as u64,
+            })
+        })?;
+        rows.collect()
     }
 
     pub fn last_scan_at(&self) -> Result<Option<i64>> {
@@ -355,5 +499,37 @@ mod tests {
         assert_eq!(store.apps_since(0).unwrap()["A"], [(100, 7), (160, 9)]);
         store.forget_old_memory().unwrap();
         assert!(store.memory_since(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn live_samples_become_means() {
+        let store = Store::in_memory().unwrap();
+        let sample = |at, seconds, cpu, sent| LiveSample {
+            at, seconds, cpu, sent, battery: Some(50.0), ..LiveSample::default()
+        };
+        store.add_live(&sample(600, 60.0, 0.2, 100.0)).unwrap();
+        store.add_live(&sample(660, 20.0, 0.6, 300.0)).unwrap();
+        store.add_live(&sample(1300, 60.0, 0.5, 1.0)).unwrap();
+        let all = store.live_since(0, 600).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!((all[0].at, all[0].seconds, all[0].sent), (660, 80.0, 400.0));
+        assert!((all[0].cpu - 0.3).abs() < 1e-9);
+        assert_eq!((all[0].celsius, all[0].battery), (None, Some(50.0)));
+        assert_eq!(store.live_since(1000, 60).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn use_adds_up_by_day() {
+        let mut store = Store::in_memory().unwrap();
+        let used = |app: &str, cpu, written| AppUse {
+            app: app.into(), cpu, written, ..AppUse::default()
+        };
+        store.add_use(10, &[used("A", 1.0, 5), used("B", 2.0, 0)]).unwrap();
+        store.add_use(10, &[used("A", 0.5, 7)]).unwrap();
+        store.add_use(11, &[used("A", 1.0, 1)]).unwrap();
+        let mut all = store.use_since(10).unwrap();
+        all.sort_by(|a, b| a.app.cmp(&b.app));
+        assert_eq!(all, [used("A", 2.5, 13), used("B", 2.0, 0)]);
+        assert_eq!(store.use_since(11).unwrap(), [used("A", 1.0, 1)]);
     }
 }

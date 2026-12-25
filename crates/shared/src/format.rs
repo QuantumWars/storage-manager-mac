@@ -8,7 +8,8 @@ pub fn size(bytes: u64) -> String {
         1_000..999_500 => format!("{:.0} KB", b / 1e3),
         999_500..999_500_000 => format!("{:.0} MB", b / 1e6),
         999_500_000..99_950_000_000 => format!("{:.1} GB", b / 1e9),
-        _ => format!("{:.0} GB", b / 1e9),
+        99_950_000_000..999_500_000_000 => format!("{:.0} GB", b / 1e9),
+        _ => format!("{:.1} TB", b / 1e12),
     }
 }
 
@@ -17,6 +18,54 @@ pub fn memory(bytes: u64) -> String {
     let b = bytes as f64;
     const MB: f64 = 1_048_576.0;
     if b < 1000.0 * MB { format!("{:.0} MB", b / MB) } else { format!("{:.1} GB", b / MB / 1024.0) }
+}
+
+/// Bytes per second. Tiny amounts are noise.
+pub fn speed(bytes: f64) -> String {
+    if bytes < 1000.0 { "0 KB/s".into() } else { format!("{}/s", fine_size(bytes as u64)) }
+}
+
+/// As `size`, with a decimal where it matters for something that moves.
+fn fine_size(bytes: u64) -> String {
+    match bytes {
+        1_000_000..99_950_000 => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => size(bytes),
+    }
+}
+
+/// A share from 0 to 1.
+pub fn percent(share: f64) -> String {
+    format!("{:.0}%", 100.0 * share)
+}
+
+/// Puts spaces as wide as a digit in front, so that a number keeps its width.
+pub fn padded(text: &str, width: usize) -> String {
+    let missing = width.saturating_sub(text.chars().count());
+    format!("{}{text}", "\u{2007}".repeat(missing))
+}
+
+pub fn minutes(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m} min"),
+        (h, 0) => format!("{h} h"),
+        (h, m) => format!("{h} h {m} min"),
+    }
+}
+
+pub fn watts(watts: f64) -> String {
+    format!("{watts:.1} W")
+}
+
+pub fn celsius(degrees: f64) -> String {
+    format!("{degrees:.0} °C")
+}
+
+/// Time that a processor core worked.
+pub fn work(seconds: f64) -> String {
+    match seconds {
+        s if s < 60.0 => format!("{s:.0} s"),
+        s => minutes((s / 60.0).round() as u32),
+    }
 }
 
 pub fn change(bytes: i64) -> String {
@@ -38,9 +87,18 @@ fn local(at: i64) -> libc::tm {
     }
 }
 
+/// Seconds that the clock here is ahead of UTC.
+pub fn ahead_of_utc(at: i64) -> i64 {
+    local(at).tm_gmtoff
+}
+
 pub fn clock(at: i64) -> String {
     let t = local(at);
     format!("{:02}:{:02}", t.tm_hour, t.tm_min)
+}
+
+pub fn clock_with_seconds(at: i64) -> String {
+    format!("{}:{:02}", clock(at), local(at).tm_sec)
 }
 
 pub fn date(at: i64) -> String {
@@ -84,8 +142,18 @@ mod tests {
         assert_eq!(size(999), "999 B");
         assert_eq!(size(999_600_000), "1.0 GB");
         assert_eq!(size(494_384_795_648), "494 GB");
+        assert_eq!(size(143_469_000_000_000), "143.5 TB");
         assert_eq!(memory(455 << 20), "455 MB");
         assert_eq!(memory(1 << 30), "1.0 GB");
         assert_eq!(change(-2_000_000), "−2 MB");
+        assert_eq!((speed(12.0), speed(1_250_000.0)), ("0 KB/s".into(), "1.2 MB/s".into()));
+    }
+
+    #[test]
+    fn times_and_widths() {
+        assert_eq!((minutes(59), minutes(120), minutes(126)), ("59 min".into(), "2 h".into(), "2 h 6 min".into()));
+        assert_eq!((work(42.4), work(5400.0)), ("42 s".into(), "1 h 30 min".into()));
+        assert_eq!(padded("7%", 3), "\u{2007}7%");
+        assert_eq!(padded("100%", 3), "100%");
     }
 }
