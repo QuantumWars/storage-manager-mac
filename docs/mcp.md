@@ -169,9 +169,10 @@ app.
    folders that any program can write to, such as `~/.local/bin`. A swapped `uv` would have got
    Full Disk Access. *Now* the crate `apart` cuts the tie when it starts them, as Homebrew does.
    The call is private to macOS. If it is missing, the folder is deleted directly.
-3. **Saved scans were readable by everyone** (mode 644, *tested*), and hold names from protected
-   folders. *Now* files have 600 and the folder 700. Programs of the same person can still read
-   them.
+3. **Saved scans had no protection of their own** (mode 644, *tested*), and hold names from
+   protected folders. Other users of the Mac could still not read them, since macOS closes the
+   Library folder around them. *Now* files have 600 and the folder 700, so that no longer matters.
+   Programs of the same person can still read them.
 
 ## Settings
 
