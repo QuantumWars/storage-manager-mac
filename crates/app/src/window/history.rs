@@ -13,7 +13,6 @@ use super::disk::Family;
 use super::paint::mix;
 use super::theme::{self, Hue, Status, fixed, theme};
 use super::treemap::layout;
-use super::work::was_cleaned;
 use super::{App, icons};
 use crate::format::{change, clock, count, date, size};
 
@@ -73,7 +72,7 @@ impl App {
             "History",
             "What grew, what was cleaned, and how the free space moved",
         );
-        let done = |c: &&Cleanup| c.result.as_deref().is_some_and(was_cleaned);
+        let done = |c: &&Cleanup| c.worked();
         let cleaned: Vec<&Cleanup> = self.past.cleanups.iter().filter(done).collect();
         let total: u64 = cleaned.iter().map(|c| c.bytes).sum();
         theme::split(ui, 0.3, |ui, i| {
@@ -197,7 +196,7 @@ impl App {
                     .unwrap_or("Started, but the app stopped before the end");
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     fixed(ui, 66.0, theme::strong(size(c.bytes)));
-                    let good = c.result.as_deref().is_some_and(was_cleaned);
+                    let good = c.worked();
                     let state = if good { Status::Good } else { Status::Warning };
                     icons::symbol(ui, state.symbol(), 16.0, 12.5, state.color())
                         .on_hover_text(result);

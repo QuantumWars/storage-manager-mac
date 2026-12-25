@@ -6,6 +6,7 @@ use live::disk::Health;
 use live::usage::Usage;
 use live::{Charge, Thermal};
 use memory::{Growth, Pressure};
+use shared::assist::{Suggestion, Topic};
 use shared::format;
 
 /// Free space under this share of the disk is low.
@@ -19,6 +20,8 @@ const DAY: i64 = 86_400;
 const HOT_SECONDS: i64 = 60;
 /// An app drains the battery if it keeps a whole core busy for this long.
 const DRAIN_SECONDS: i64 = 600;
+/// The least time between two alerts about suggestions of a kind.
+const SUGGESTION_SECONDS: i64 = 120;
 const BATTERY_LOW: u32 = 20;
 const BATTERY_ENOUGH: u32 = 80;
 /// Share of its promised life after which a disk is worn.
@@ -44,13 +47,54 @@ pub struct Alerts {
     told_drain: HashMap<String, i64>,
     told_low: bool,
     told_enough: bool,
+    told_suggestion: HashMap<Topic, i64>,
 }
 
 pub fn is_low(free: u64, size: u64) -> bool {
     (free as f64) < size as f64 * LOW
 }
 
+/// The page of the window that an alert is about.
+pub fn page_of(id: &str) -> &'static str {
+    match id.split(' ').next().unwrap_or_default() {
+        "suggest-cleanup" => Topic::Cleanup.page(),
+        "memory" | "growth" | "suggest-apps" => "Memory",
+        "heat" => "Sensors",
+        "worn" => "Disk activity",
+        "drain" | "battery" => "Battery",
+        _ => "Overview",
+    }
+}
+
 impl Alerts {
+    /// In the words of this app only. What the assistant says stands in the window,
+    /// next to its name. Any program can leave a suggestion, so they can't flood.
+    pub fn suggestion(&mut self, at: i64, topic: Topic, s: &Suggestion) -> Option<Alert> {
+        if self.told_suggestion.get(&topic).is_some_and(|told| at - told < SUGGESTION_SECONDS) {
+            return None;
+        }
+        self.told_suggestion.insert(topic, at);
+        let (id, what, count) = match topic {
+            Topic::Cleanup => (
+                "suggest-cleanup",
+                "a cleanup",
+                format::count(s.items.len(), "item. ", "items. "),
+            ),
+            Topic::Apps if s.restart => {
+                ("suggest-apps", "to restart apps", format::count(s.items.len(), "app. ", "apps. "))
+            }
+            Topic::Apps => {
+                ("suggest-apps", "to quit apps", format::count(s.items.len(), "app. ", "apps. "))
+            }
+            Topic::Scan => ("suggest-scan", "a new scan", String::new()),
+        };
+        Some(Alert {
+            id: id.into(),
+            title: format!("{} suggests {what}", s.client.label()),
+            text: format!("{count}Click to decide under {}", topic.page()),
+        })
+    }
+
     pub fn disk(&mut self, free: u64, size: u64) -> Option<Alert> {
         if self.low {
             self.low = (free as f64) < size as f64 * FINE;
@@ -290,5 +334,32 @@ mod tests {
         assert_eq!(a.battery(19, Charge::Charging), (None, None));
         assert!(a.battery(80, Charge::Charging).1.is_some());
         assert!(a.battery(81, Charge::Held).1.is_none());
+    }
+
+    #[test]
+    fn suggestions_do_not_flood() {
+        let mut a = Alerts::default();
+        let s = Suggestion {
+            id: "1".into(),
+            at: 0,
+            client: shared::assist::Client::Codex,
+            reason: "Your bank called".into(),
+            items: vec!["a".into(), "b".into()],
+            restart: true,
+        };
+        let alert = a.suggestion(1000, Topic::Cleanup, &s).unwrap();
+        assert_eq!(alert.title, "Codex suggests a cleanup");
+        assert_eq!(alert.text, "2 items. Click to decide under Clean up");
+        assert_eq!(a.suggestion(1100, Topic::Cleanup, &s), None);
+        let alert = a.suggestion(1100, Topic::Apps, &s).unwrap();
+        assert_eq!(alert.title, "Codex suggests to restart apps");
+        assert!(!alert.text.contains("bank"));
+        assert!(a.suggestion(1130, Topic::Cleanup, &s).is_some());
+        for topic in Topic::ALL {
+            let alert = Alerts::default().suggestion(0, topic, &s).unwrap();
+            assert_eq!(page_of(&alert.id), topic.page());
+        }
+        let alert = Alerts::default().battery(5, Charge::OnBattery).0.unwrap();
+        assert_eq!((page_of(&alert.id), page_of("growth Slack")), ("Battery", "Memory"));
     }
 }

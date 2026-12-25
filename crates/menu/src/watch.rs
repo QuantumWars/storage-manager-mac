@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use live::disk::Health;
 use live::usage::{Also, Tracker, Usage};
 use live::{Charge, Monitor, Snapshot, Want};
+use shared::assist::{Suggestion, Topic};
 use shared::paths;
 use shared::settings::{Kind, Settings, changed_at};
 use store::{AppUse, LiveSample, Store};
@@ -157,6 +158,8 @@ struct Watch {
     alerts: Alerts,
     slow: Arc<Slow>,
     sum: Sum,
+    /// When each kind of suggestion last changed.
+    suggested: [Option<SystemTime>; Topic::ALL.len()],
 }
 
 /// Runs until `send` says that nobody listens.
@@ -175,6 +178,8 @@ pub fn watch(send: impl Fn(Box<Reading>) -> bool) {
         alerts: Alerts::default(),
         slow: Arc::default(),
         sum: Sum::default(),
+        // One from before is no news.
+        suggested: Topic::ALL.map(|t| changed_at(&t.file(&paths::from_assistants()))),
     };
     let mut minute = Every(MINUTE, None);
     let mut others = Every(5 * MINUTE, None);
@@ -217,6 +222,7 @@ pub fn watch(send: impl Fn(Box<Reading>) -> bool) {
         if growth.due() && settings.alerts.growth {
             alerts.extend(w.growing());
         }
+        alerts.extend(w.suggestions(&settings));
         if alerts.is_empty() && display_sleeps() {
             continue;
         }
@@ -301,6 +307,25 @@ impl Watch {
             told.extend(enough.filter(|_| on.battery_80));
         }
         told
+    }
+
+    /// Tells about new suggestions of assistants.
+    fn suggestions(&mut self, settings: &Settings) -> Vec<Alert> {
+        let folder = paths::from_assistants();
+        let mut alerts = Vec::new();
+        for (topic, last) in Topic::ALL.into_iter().zip(&mut self.suggested) {
+            let changed = changed_at(&topic.file(&folder));
+            if changed == *last {
+                continue;
+            }
+            *last = changed;
+            if settings.assistants.may(topic)
+                && let Some(s) = Suggestion::load(&folder, topic)
+            {
+                alerts.extend(self.alerts.suggestion(store::now(), topic, &s));
+            }
+        }
+        alerts
     }
 
     fn growing(&mut self) -> Vec<Alert> {

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub use rusqlite::Error;
 pub type Result<T> = rusqlite::Result<T>;
@@ -124,6 +124,14 @@ pub struct Cleanup {
     pub result: Option<String>,
 }
 
+impl Cleanup {
+    /// Tells if something was cleaned. The window writes the text of the result.
+    pub fn worked(&self) -> bool {
+        let good = ["Deleted", "Cleaned with ", "Moved to the Trash"];
+        self.result.as_deref().is_some_and(|r| good.iter().any(|g| r.starts_with(g)))
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct MemorySample {
     pub at: i64,
@@ -160,6 +168,31 @@ impl Store {
             let _ = std::fs::create_dir_all(folder);
         }
         Self::prepare(Connection::open(path)?)
+    }
+
+    /// Opens a history that is there already, and never changes it.
+    pub fn open_to_read(path: &Path) -> Result<Store> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        // When no program has the history open, SQLite would make a file next to it.
+        // A reader that may not write tells it instead that nobody else is there.
+        let alone = !path.with_extension("db-wal").exists();
+        let db = if alone {
+            let mut uri = String::from("file:");
+            for b in path.as_os_str().as_encoded_bytes() {
+                match b {
+                    b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b'.' | b'-' | b'_' => {
+                        uri.push(*b as char);
+                    }
+                    _ => uri.push_str(&format!("%{b:02X}")),
+                }
+            }
+            uri.push_str("?immutable=1");
+            Connection::open_with_flags(uri, flags | OpenFlags::SQLITE_OPEN_URI)?
+        } else {
+            Connection::open_with_flags(path, flags)?
+        };
+        db.busy_timeout(Duration::from_secs(5))?;
+        Ok(Store(db))
     }
 
     pub fn in_memory() -> Result<Store> {
@@ -225,9 +258,29 @@ impl Store {
         rows.collect()
     }
 
+    /// The parts of the disk in a scan, by the names of their categories.
+    pub fn parts(&self, scan: i64) -> Result<Vec<(String, u64)>> {
+        let mut q = self.0.prepare("SELECT category, bytes FROM parts WHERE scan = ?")?;
+        let rows = q.query_map([scan], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)))?;
+        rows.collect()
+    }
+
     /// The folders behind the change between two scans, the largest change first.
     pub fn changes(&self, before: i64, after: i64) -> Result<Vec<Change>> {
-        Ok(changes(&self.folders(before)?, &self.folders(after)?))
+        self.changes_in(before, after, |_| true)
+    }
+
+    /// As `changes`, as if only the folders were there that `keep` wants.
+    pub fn changes_in(
+        &self,
+        before: i64,
+        after: i64,
+        keep: impl Fn(&Path) -> bool,
+    ) -> Result<Vec<Change>> {
+        let (mut before, mut after) = (self.folders(before)?, self.folders(after)?);
+        before.retain(|path, _| keep(path));
+        after.retain(|path, _| keep(path));
+        Ok(changes(&before, &after))
     }
 
     /// Notes a cleanup before it starts. Give the result to `finish_cleanup`.
@@ -460,6 +513,8 @@ fn changes(before: &HashMap<PathBuf, u64>, after: &HashMap<PathBuf, u64>) -> Vec
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     const MB: u64 = 1_000_000;
@@ -516,6 +571,28 @@ mod tests {
         assert!((all[0].cpu - 0.3).abs() < 1e-9);
         assert_eq!((all[0].celsius, all[0].battery), (None, Some(50.0)));
         assert_eq!(store.live_since(1000, 60).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_reader_sees_new_figures_and_changes_nothing() {
+        let folder = std::env::temp_dir().join(format!("store read?-{}", std::process::id()));
+        let path = folder.join("history.db");
+        assert!(Store::open_to_read(&path).is_err());
+        assert!(!path.exists());
+        let store = Store::open(&path).unwrap();
+        let reader = Store::open_to_read(&path).unwrap();
+        store.start_cleanup("Cache", Path::new("/x"), "delete", 5).unwrap();
+        assert_eq!(reader.cleanups(9).unwrap().len(), 1);
+        assert!(reader.start_cleanup("Cache", Path::new("/x"), "delete", 5).is_err());
+        // Also in a folder that it can't write to, with nobody else there.
+        drop((reader, store));
+        assert!(!folder.join("history.db-wal").exists());
+        let mode = |m| std::fs::set_permissions(&folder, PermissionsExt::from_mode(m)).unwrap();
+        mode(0o500);
+        let found = Store::open_to_read(&path).and_then(|s| s.cleanups(9));
+        mode(0o700);
+        assert_eq!(found.unwrap().len(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

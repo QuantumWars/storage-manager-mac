@@ -18,6 +18,8 @@ use crate::format::{count, memory, span};
 
 const GB: f64 = 1_073_741_824.0;
 const APPS_SHOWN: usize = 25;
+/// An app may wait that long for an answer about unsaved work.
+pub const PATIENCE: Duration = Duration::from_secs(120);
 
 fn advice(s: &System) -> (Status, String) {
     let swap = match s.swap_used {
@@ -82,6 +84,7 @@ impl App {
             "Memory",
             "Is there enough, who uses it, and who keeps growing",
         );
+        self.quit_card(ui);
         let Some(m) = self.memory.take() else {
             theme::spinner(ui);
             return;
@@ -225,7 +228,7 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if theme::main_button(ui, verb, true) && self.shoot.is_none() {
-                    if !quit(&app, again) {
+                    if quit(&app, again).is_none() {
                         self.error = Some(format!("{} could not be asked to quit", app.name));
                     }
                     close = true;
@@ -391,38 +394,45 @@ fn apps_map(ui: &mut Ui, apps: &[memory::App]) {
 }
 
 /// The main process of an app is the one whose program is directly in it.
-fn main_process(app: &memory::App) -> Option<i32> {
+fn main_process(app: &memory::App) -> Option<&memory::Process> {
     let programs = app.path.join("Contents/MacOS");
     app.processes
         .iter()
         .find(|p| p.path.parent() == Some(&programs))
-        .map(|p| p.pid)
 }
 
-/// Asks the app to quit, as the Quit command in its menu does.
-fn quit(app: &memory::App, again: bool) -> bool {
-    let Some(pid) = main_process(app) else {
-        return false;
-    };
-    let Some(running) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
-        return false;
-    };
-    let asked = running.terminate();
-    if asked && again {
+/// Asks the app to quit, as the Quit command in its menu does. Gives the number of
+/// its process, if it could be asked.
+pub fn quit(app: &memory::App, again: bool) -> Option<i32> {
+    let main = main_process(app)?;
+    let pid = main.pid;
+    // The list may be some seconds old, and macOS uses numbers again.
+    if memory::path_of(pid).as_ref() != Some(&main.path) {
+        return None;
+    }
+    let running = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    if !running.terminate() {
+        return None;
+    }
+    if again {
         let path = app.path.clone();
         std::thread::spawn(move || open_when_gone(pid, &path));
     }
-    asked
+    Some(pid)
+}
+
+pub fn is_open(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks if the process exists.
+    unsafe { libc::kill(pid, 0) == 0 }
 }
 
 /// Opens the app again once it quit. If it waits for an answer for too long, or
 /// the person cancels, it just goes on running.
 fn open_when_gone(pid: i32, path: &Path) {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(120) {
+    while start.elapsed() < PATIENCE {
         std::thread::sleep(Duration::from_millis(300));
-        // SAFETY: signal 0 only asks if the process exists.
-        if unsafe { libc::kill(pid, 0) } != 0 {
+        if !is_open(pid) {
             let _ = std::process::Command::new("/usr/bin/open")
                 .arg(path)
                 .spawn();
@@ -434,6 +444,50 @@ fn open_when_gone(pid: i32, path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cargo test -p storage-manager really_quits -- --ignored`
+    #[test]
+    #[ignore = "opens and quits an app that comes with macOS"]
+    fn it_really_quits_and_restarts_an_app() {
+        let open_now = |path: &Path| {
+            let apps = memory::apps(memory::processes());
+            apps.into_iter()
+                .find(|a| a.path == path && main_process(a).is_some())
+        };
+        // Never one that the person uses.
+        let path = ["Dictionary", "Chess", "Calculator"]
+            .map(|name| Path::new("/System/Applications").join(format!("{name}.app")))
+            .into_iter()
+            .find(|path| path.exists() && open_now(path).is_none())
+            .expect("all of them are open");
+        let find = || open_now(&path);
+        let wait = |what: &dyn Fn() -> bool| {
+            (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(200));
+                what()
+            })
+        };
+        let open = std::process::Command::new("/usr/bin/open")
+            .args(["-g", "-j"])
+            .arg(&path)
+            .status();
+        assert!(open.unwrap().success() && wait(&|| find().is_some()));
+        std::thread::sleep(Duration::from_secs(2));
+
+        // A list that names another program for this number is out of date.
+        let mut old = find().unwrap();
+        old.processes
+            .iter_mut()
+            .for_each(|p| p.path = path.join("Contents/MacOS/Other"));
+        assert_eq!(quit(&old, false), None);
+
+        let first = quit(&find().unwrap(), true).unwrap();
+        assert!(wait(&|| !is_open(first)), "it did not quit");
+        assert!(wait(&|| find().is_some()), "it did not open again");
+        std::thread::sleep(Duration::from_secs(2));
+        let second = quit(&find().unwrap(), false).unwrap();
+        assert!(second != first && wait(&|| !is_open(second)));
+    }
 
     #[test]
     fn parts_of_macos_can_not_be_quit() {

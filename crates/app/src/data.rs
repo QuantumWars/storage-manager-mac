@@ -5,23 +5,8 @@ use std::path::Path;
 use std::time::Instant;
 
 use clean::{Plan, Running};
-use scan::volume::{self, Container};
-use scan::{Ledger, Progress, Scan};
-use serde::{Deserialize, Serialize};
-
-/// Changes with the layout of `Saved`.
-const FORMAT: u32 = 1;
-
-#[derive(Serialize, Deserialize)]
-pub struct Saved {
-    pub at: i64,
-    pub seconds: f64,
-    pub scan: Scan,
-    pub container: Container,
-    pub snapshots: Vec<String>,
-    /// What macOS says it could purge.
-    pub purgeable: u64,
-}
+use scan::{Ledger, Progress, volume};
+use shared::last::Saved;
 
 pub struct Data {
     pub saved: Saved,
@@ -56,24 +41,4 @@ pub fn scan_now(progress: &Progress) -> io::Result<Saved> {
         snapshots: volume::snapshots(),
         purgeable,
     })
-}
-
-pub fn save(saved: &Saved, path: &Path) -> io::Result<()> {
-    let mut bytes = FORMAT.to_le_bytes().to_vec();
-    bytes.extend(postcard::to_stdvec(saved).map_err(io::Error::other)?);
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let new = path.with_extension("new");
-    std::fs::write(&new, bytes)?;
-    std::fs::rename(new, path)
-}
-
-pub fn load(path: &Path) -> Option<Saved> {
-    let bytes = std::fs::read(path).ok()?;
-    let (format, rest) = bytes.split_first_chunk::<4>()?;
-    if u32::from_le_bytes(*format) != FORMAT {
-        return None;
-    }
-    postcard::from_bytes(rest).ok()
 }

@@ -28,8 +28,9 @@ Then turn on Full Disk Access for Storage Manager in System Settings, under Priv
 Security. Without it the app can't measure the data of Mail, Messages and many other
 apps, and shows that part as "Not readable".
 
-To remove the app, quit it in the menu bar and delete it from `~/Applications`, and the
-folder `~/Library/Application Support/Storage Manager` with its history.
+To remove the app, disconnect AI assistants in its settings, quit it in the menu bar, and
+delete it from `~/Applications`. Its history is in the folder
+`~/Library/Application Support/Storage Manager`.
 
 ## What it does
 
@@ -47,7 +48,7 @@ folder `~/Library/Application Support/Storage Manager` with its history.
 | Network | Shows the speed, the connection, and what each app sent and received |
 | Battery | Shows health, power, what keeps the Mac awake, and Bluetooth devices |
 | Sensors | Shows temperatures, fans and power. It reads them and controls nothing |
-| Settings | Chooses the menu bar items, the alerts, and the start at login |
+| Settings | Chooses the menu bar items, the alerts, AI assistants, and the start at login |
 
 Charts show the last minutes, 24 hours, 7 days or 30 days. The longer ones fill up
 while the menu bar program runs. It keeps figures for 30 days, and the use of each
@@ -63,14 +64,35 @@ Alerts tell when space or memory runs out, an app keeps growing or drains the
 battery, the Mac is so hot that it slows down, or the SSD wears out. Two more, for a
 battery at 20% and at 80%, are off at the start.
 
+### AI assistants
+
+Claude Desktop, Claude Code and Codex can ask the app what uses this Mac, for example
+"What grew on my disk this week?" or "What can I clean up?". It is off at the start. Turn
+it on in Settings, under AI assistants, choose what they may see, and press Connect.
+
+- **Nothing happens without your yes in the app, every time.** They can suggest a cleanup, a
+  new scan, or apps to quit or restart. Each shows up on its page, and you confirm it there.
+  Suggesting to quit apps has a switch of its own, which is off at the start.
+- **Sizes only, at the start:** sizes by category, load, and the names of apps. If you
+  choose so, they also see names of files and folders, but never what is in Mail,
+  Messages, photo libraries, the data of other apps and other private places.
+- **What an assistant reads goes to the company that runs it.**
+- **Settings shows what they asked.** Switching them off works at once.
+
+They talk to `storage-manager-mcp`, a small program without the app's Full Disk Access. It
+locks itself in, and macOS then refuses it the network, other programs and all files
+outside the app's own folder. [docs/mcp.md](docs/mcp.md) tells how that works, and what it
+can't prevent.
+
 ### Commands
 
-None of them changes anything.
+None of them changes anything. They see what the terminal may see.
 
 ```sh
-storage-manager scan [FOLDER] [--json]
-storage-manager clean --dry-run
-storage-manager live [--json]
+cd ~/Applications/"Storage Manager.app"/Contents/Helpers
+./storage-manager-cli scan [FOLDER] [--json]
+./storage-manager-cli clean --dry-run
+./storage-manager-cli live [--json]
 ```
 
 ## What it never does
@@ -82,7 +104,8 @@ storage-manager live [--json]
 - It leaves a cache alone while its app runs.
 - It keeps one copy of each duplicate.
 - It never asks for the admin password and never "frees RAM".
-- It sends nothing over the network.
+- It sends nothing over the network. An AI assistant that you connect passes on what it
+  reads here.
 
 ## What it costs
 
@@ -106,8 +129,11 @@ The window is a program of its own, so closing it gives all of its memory back.
 | `memory` | Reads pressure, swap and the memory of each app |
 | `live` | Reads the processor, graphics, disk, network, battery and sensors |
 | `store` | Keeps scans, cleanups, memory samples and live figures in SQLite |
-| `shared` | Paths, settings and number formats |
-| `app` | The window and the commands |
+| `shared` | Paths, settings, number formats, and what the window and `mcp` tell each other |
+| `apart` | Starts other programs without this app's access to files |
+| `app` | The window |
+| `cli` | The commands |
+| `mcp` | Answers AI assistants |
 | `menu` | The menu bar items and the alerts |
 
 `rules` has no dependencies and no `unsafe` code, so that
@@ -121,14 +147,14 @@ itself, set `CARGO_TARGET_DIR` to the same folder if the project is on an ExFAT 
 ```sh
 cargo test --workspace
 tools/icon.sh                         # draws assets/icon.icns again
-storage-manager --shoot FOLDER        # pictures of every page, or only of those named after it
+cargo run -p storage-manager --features shoot -- --shoot FOLDER   # pictures of every page
 storage-manager-menu --show FOLDER    # text and pictures of every menu bar item
 cargo run --release -p live --example compare   # figures next to those of macOS
 cargo run --release -p live --example cost      # processor time of each reading
 ```
 
-The window that takes the pictures ignores the mouse and the keyboard, and never cleans
-or quits anything.
+The names of pages after `FOLDER` limit the pictures to those. The window that takes them
+ignores the mouse and the keyboard, and never cleans or quits anything.
 
 The research behind the design is in [docs/research.md](docs/research.md), and the plan
 of the live monitor in [docs/monitor.md](docs/monitor.md). The monitor is inspired by

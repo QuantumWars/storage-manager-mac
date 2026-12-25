@@ -8,21 +8,45 @@ pub fn home() -> PathBuf {
     clean::true_path(&home).unwrap_or(home)
 }
 
+/// Where the app keeps its own files.
+pub fn folder() -> PathBuf {
+    home().join("Library/Application Support/Storage Manager")
+}
+
 pub fn database() -> PathBuf {
-    home().join("Library/Application Support/Storage Manager/history.db")
+    folder().join("history.db")
+}
+
+/// Closes the files of the app to other people on this Mac. They hold names from
+/// folders that macOS protects.
+pub fn make_private() {
+    if let Err(e) = crate::files::make_private(&folder()) {
+        eprintln!("could not close the folder of the app to others: {e}");
+    }
 }
 
 /// The last scan, so that the window has something to show at once.
 pub fn last_scan() -> PathBuf {
-    home().join("Library/Application Support/Storage Manager/last-scan.bin")
+    folder().join("last-scan.bin")
 }
 
 pub fn settings() -> PathBuf {
-    database().with_file_name("settings.json")
+    folder().join("settings.json")
+}
+
+/// The cleanup list as the window last made it, for assistants.
+pub fn last_plan() -> PathBuf {
+    folder().join("last-plan.json")
+}
+
+/// The only place where the server for assistants can write. Nothing in here can
+/// be trusted.
+pub fn from_assistants() -> PathBuf {
+    folder().join("ai")
 }
 
 fn wanted_page() -> PathBuf {
-    database().with_file_name("open-page")
+    folder().join("open-page")
 }
 
 /// Opens the main app at a page. The app may run already, and macOS hands no
@@ -62,7 +86,7 @@ pub fn open(args: &[&str]) {
 const MENU: &str = "Library/LoginItems/Storage Manager Menu.app";
 
 /// The app that this program is in, if it runs from one.
-fn bundle(program: &Path) -> Option<&Path> {
+pub fn bundle(program: &Path) -> Option<&Path> {
     program.ancestors().nth(3).filter(|p| p.extension().is_some_and(|e| e == "app"))
 }
 

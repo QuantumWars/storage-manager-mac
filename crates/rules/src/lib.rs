@@ -169,5 +169,33 @@ pub fn is_protected(inside: &[u8]) -> bool {
     path::has_package(inside, PROTECTED_PACKAGES)
 }
 
+/// Tells if what lies in `inside`, a path relative to the home, is nobody else's
+/// business: it is a protected path or lies in one. An assistant may hear how
+/// large such a folder is, and nothing about its contents.
+pub fn is_private(inside: &[u8]) -> bool {
+    let mut i = 0;
+    while i < PROTECTED.len() {
+        if is_in(inside, PROTECTED[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < catalog::PRIVATE.len() {
+        if is_in(inside, catalog::PRIVATE[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    path::has_package(inside, PROTECTED_PACKAGES)
+}
+
+fn is_in(inside: &[u8], place: &str) -> bool {
+    match relation(inside, place.as_bytes()) {
+        Relation::Same | Relation::Inside => true,
+        Relation::Above | Relation::Apart => false,
+    }
+}
+
 #[cfg(test)]
 mod tests;

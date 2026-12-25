@@ -26,6 +26,7 @@ impl App {
             .unwrap_or_default();
         theme::card(ui, |ui| menu_items(ui, &mut new, &now));
         theme::card(ui, |ui| alerts(ui, &mut new));
+        theme::card(ui, |ui| self.assistants_card(ui, &mut new.assistants));
         theme::card(ui, |ui| self.this_app(ui));
         if new != self.settings {
             if let Err(e) = new.save(&paths::settings()) {
@@ -78,7 +79,7 @@ impl App {
                 }
             },
         );
-        let help = "Charts for 30 days, use by app for 90 days, memory by app for 7 days. Nothing is sent anywhere";
+        let help = "Charts for 30 days, use by app for 90 days, memory by app for 7 days. The app sends nothing anywhere";
         option_row(
             ui,
             "hand.raised.fill",
@@ -100,7 +101,7 @@ fn filled(new: Point, old: Point) -> Point {
 }
 
 /// A symbol, a name with its help, and a control at the right.
-fn option_row(
+pub fn option_row(
     ui: &mut Ui,
     symbol: &str,
     color: Color32,

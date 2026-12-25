@@ -1,6 +1,6 @@
 use crate::catalog::{BUILD_FOLDERS, CACHES, PROTECTED};
 use crate::path::{Relation, is_clean, relation, same_name};
-use crate::{Facts, Origin, Refusal, Request, Verdict, decide, is_protected};
+use crate::{Facts, Origin, Refusal, Request, Verdict, decide, is_private, is_protected};
 
 const HOME: &str = "/Users/me";
 const FINE: Facts = Facts { same_file: true, is_link: false, in_use: false, has_marker: true };
@@ -245,4 +245,25 @@ fn random_paths_never_reach_a_protected_one() {
 fn names_ignore_case() {
     assert!(same_name(b"Library", b"LIBRARY"));
     assert!(!same_name(b"Library", b"Librar"));
+}
+
+#[test]
+fn private_places_are_known_and_the_folders_above_are_not() {
+    for path in [
+        "Library/Mail",
+        "Library/Mail/V10/A/INBOX.mbox",
+        "library/messages/Attachments",
+        ".ssh/id",
+        "Library/Containers/net.whatsapp.WhatsApp",
+        "Library/Group Containers/group.x/Media/a.jpg",
+        "Library/Application Support/1Password 8/data",
+        "Pictures/Photos Library.photoslibrary",
+        "Pictures/Photos Library.photoslibrary/originals/A",
+        ".Trash/old",
+    ] {
+        assert!(is_private(path.as_bytes()), "{path}");
+    }
+    for path in ["", "Library", "Library/Containers", "Documents/Mail", "Pictures", "code/web"] {
+        assert!(!is_private(path.as_bytes()), "{path}");
+    }
 }

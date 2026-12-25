@@ -13,6 +13,9 @@ use live::net::Link;
 use live::usage::{Also, Tracker, Usage};
 use live::{Monitor, Place, Snapshot, Want};
 
+use shared::assist::{Suggestion, Topic};
+use shared::settings::changed_at;
+
 use super::Page;
 use crate::paths;
 
@@ -62,6 +65,7 @@ pub struct Feed {
     /// Milliseconds after the start when the window was drawn last.
     drawn: AtomicU64,
     wanted: Mutex<Option<String>>,
+    suggestions: Mutex<Vec<(Topic, Suggestion)>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -95,10 +99,13 @@ impl Feed {
             start: Instant::now(),
             drawn: AtomicU64::new(0),
             wanted: Mutex::default(),
+            suggestions: Mutex::default(),
         });
         let weak = Arc::downgrade(&feed);
         std::thread::spawn(move || {
             let mut reader = Reader::new();
+            let folder = paths::from_assistants();
+            let mut changed = Topic::ALL.map(|_| None);
             // Ends when the window lets go of the feed.
             while let Some(feed) = weak.upgrade() {
                 reader.step(&feed, &ctx);
@@ -106,6 +113,15 @@ impl Feed {
                     if let Some(page) = paths::take_wanted_page() {
                         *lock(&feed.wanted) = Some(page);
                         ctx.request_repaint();
+                    }
+                    for (topic, changed) in Topic::ALL.into_iter().zip(&mut changed) {
+                        let now = changed_at(&topic.file(&folder));
+                        if now != *changed {
+                            *changed = now;
+                            let new = Suggestion::load(&folder, topic).map(|s| (topic, s));
+                            lock(&feed.suggestions).extend(new);
+                            ctx.request_repaint();
+                        }
                     }
                     std::thread::sleep(STEP / 4);
                 }
@@ -128,6 +144,11 @@ impl Feed {
     /// A page that the menu bar item asked for.
     pub fn wanted_page(&self) -> Option<String> {
         lock(&self.wanted).take()
+    }
+
+    /// What assistants suggested since the last time this was asked.
+    pub fn suggestions(&self) -> Vec<(Topic, Suggestion)> {
+        std::mem::take(&mut lock(&self.suggestions))
     }
 
     fn is_seen(&self) -> bool {

@@ -8,6 +8,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+apart = { path = "crates/apart" }
 rules = { path = "crates/rules" }
 scan = { path = "crates/scan" }
 clean = { path = "crates/clean" }

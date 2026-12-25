@@ -7,8 +7,8 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Duration;
 
 use rules::catalog::CACHES;
 use rules::{Facts, Origin, Refusal, Request, Verdict};
@@ -172,6 +172,9 @@ pub fn clean_item(item: &Item, home: &Path, running: &Running, removed: &AtomicU
     }
 }
 
+/// Emptying a large cache takes minutes. One that takes longer hangs.
+const TOOL_LIMIT: Duration = Duration::from_secs(1800);
+
 /// Runs the owner's command. `None` if it isn't installed or fails, and then
 /// the folder is deleted as any other cache.
 fn run_tool(tool: &[String]) -> Option<Outcome> {
@@ -192,8 +195,11 @@ fn run_tool(tool: &[String]) -> Option<Outcome> {
         Path::new("/sbin"),
     ]))
     .ok()?;
-    let out = Command::new(program).args(args).env("PATH", path).output().ok()?;
-    out.status.success().then(|| Outcome::ByTool(tool.join(" ")))
+    // Any program can write to these folders, so the tool must not get the access
+    // to files that this app has.
+    let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    let done = apart::run(&program, &args, &path, TOOL_LIMIT).ok()?;
+    done.success.then(|| Outcome::ByTool(tool.join(" ")))
 }
 
 struct Deleter<'a> {

@@ -12,7 +12,11 @@ use eframe::egui::Context;
 use scan::Progress;
 use store::Store;
 
-use crate::data::{self, Data, Saved};
+use shared::assist::Client;
+use shared::last::{self, Saved};
+
+use crate::connect::{self, Look};
+use crate::data::{self, Data};
 use crate::paths;
 
 pub enum Msg {
@@ -24,6 +28,8 @@ pub enum Msg {
     Cleaned(Report),
     Found(Finds),
     Memory(Box<Memory>),
+    Looked(Look),
+    Connected(Result<(), String>),
 }
 
 #[derive(Default)]
@@ -77,7 +83,7 @@ impl Mail {
     pub fn load(&self, home: PathBuf) {
         let mail = self.clone();
         std::thread::spawn(move || {
-            let saved = data::load(&paths::last_scan());
+            let saved = last::load(&paths::last_scan());
             let data = saved.map(|s| Arc::new(Data::new(s, &home)));
             mail.send(Msg::Loaded(data.clone()));
             if let Some(data) = data {
@@ -128,6 +134,24 @@ impl Mail {
         });
     }
 
+    pub fn look_at_assistants(&self, home: PathBuf) {
+        self.job(move || Msg::Looked(connect::look(&home, connect::server().ok().as_deref())));
+    }
+
+    /// Connects an assistant to the server, or disconnects it if there is none.
+    pub fn connect(&self, client: Client, home: PathBuf, server: Option<PathBuf>) {
+        let mail = self.clone();
+        std::thread::spawn(move || {
+            let result = match &server {
+                Some(server) => connect::connect(client, &home, server),
+                None => connect::disconnect(client, &home),
+            };
+            // First what is true now, since the dialog tells it.
+            mail.send(Msg::Looked(connect::look(&home, connect::server().ok().as_deref())));
+            mail.send(Msg::Connected(result));
+        });
+    }
+
     /// Reads the memory every two seconds while `wanted` is set.
     pub fn watch_memory(&self, wanted: Arc<AtomicBool>) {
         let mail = self.clone();
@@ -159,7 +183,7 @@ impl Mail {
 
 /// Saves a scan. The window shows it even if that fails.
 fn keep(saved: Saved, home: &Path) -> Data {
-    if let Err(e) = data::save(&saved, &paths::last_scan()) {
+    if let Err(e) = last::save(&saved, &paths::last_scan()) {
         eprintln!("could not save the scan: {e}");
     }
     let data = Data::new(saved, home);
@@ -231,12 +255,7 @@ fn clean_one(
     outcome
 }
 
-/// Tells from the text in the log if something was cleaned. The text comes from
-/// `describe`.
-pub fn was_cleaned(result: &str) -> bool {
-    ["Deleted", "Cleaned with ", "Moved to the Trash"].iter().any(|r| result.starts_with(r))
-}
-
+/// `store::Cleanup::worked` reads these words.
 pub fn describe(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Deleted { left: 0, .. } => "Deleted".into(),
@@ -275,7 +294,15 @@ mod tests {
             Outcome::Failed("The disk said no".into()),
         ];
         for o in &outcomes {
-            assert_eq!(was_cleaned(&describe(o)), o.worked(), "{o:?}");
+            let noted = store::Cleanup {
+                at: 0,
+                title: String::new(),
+                path: String::new(),
+                action: String::new(),
+                bytes: 0,
+                result: Some(describe(o)),
+            };
+            assert_eq!(noted.worked(), o.worked(), "{o:?}");
         }
     }
 

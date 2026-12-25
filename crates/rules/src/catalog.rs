@@ -49,6 +49,10 @@ pub const PROTECTED: &[&str] = &[
     "Library/Suggestions",
 ];
 
+/// May be cleaned, but what is in there is told to nobody. Apps keep chats and
+/// other private things here, and macOS closes these folders to other apps.
+pub const PRIVATE: &[&str] = &["Library/Containers/*", "Library/Group Containers/*", ".Trash"];
+
 /// Folders that hold a whole library of someone's work.
 pub const PROTECTED_PACKAGES: &[&str] = &[
     ".photoslibrary",

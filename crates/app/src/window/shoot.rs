@@ -1,6 +1,7 @@
 //! Takes a picture of every page, to check the design without a person at the
-//! screen. Run `storage-manager --shoot FOLDER`, with `scan` at the end to scan first,
-//! or with names such as `battery` and `clean-up` for the pictures of some pages.
+//! screen. Run `cargo run -p storage-manager --features shoot -- --shoot FOLDER`, with
+//! `scan` at the end to scan first, or with names such as `battery` and `clean-up` for
+//! the pictures of some pages. The installed app can't do this.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,9 +9,14 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use eframe::egui::{ColorImage, Context, Theme, ViewportCommand};
 
+use shared::assist::{Asked, Client, Topic};
+use shared::settings::{Assistants, Level};
+
+use super::assistants::{Ask, Step};
 use super::chart::Range;
 use super::files::Tab;
 use super::{App, Page};
+use crate::connect::{Look, State};
 
 pub struct Shoot {
     folder: PathBuf,
@@ -25,6 +31,7 @@ pub struct Shoot {
 }
 
 impl Shoot {
+    #[cfg_attr(not(feature = "shoot"), allow(dead_code))]
     pub fn new(folder: PathBuf, mut words: Vec<String>) -> Shoot {
         let all = words.len();
         words.retain(|w| w != "scan");
@@ -54,10 +61,14 @@ enum Shot {
     Files(Tab),
     Report,
     Past(Page),
+    Assistants,
+    Connect,
+    Suggested(Topic),
+    QuitWish,
 }
 
 /// Each of them in dark and in light.
-const SHOTS: [Shot; 23] = [
+const SHOTS: [Shot; 29] = [
     Shot::Page(Page::Overview),
     Shot::Page(Page::Map),
     Shot::Page(Page::Cleanup),
@@ -81,6 +92,12 @@ const SHOTS: [Shot; 23] = [
     Shot::Past(Page::Processor),
     Shot::Past(Page::Network),
     Shot::Past(Page::Battery),
+    Shot::Assistants,
+    Shot::Connect,
+    Shot::Suggested(Topic::Cleanup),
+    Shot::Suggested(Topic::Apps),
+    Shot::Suggested(Topic::Scan),
+    Shot::QuitWish,
 ];
 const PICTURES: usize = 2 * SHOTS.len();
 
@@ -113,6 +130,8 @@ impl App {
         self.open_category = None;
         self.files_tab = Tab::Copies;
         self.range = Range::Now;
+        self.assist = super::assistants::Page::default();
+        self.settings.assistants = Assistants::default();
         match shot {
             Shot::Page(page) => {
                 self.page = page;
@@ -158,6 +177,50 @@ impl App {
             Shot::Files(tab) => {
                 self.page = Page::Files;
                 self.files_tab = tab;
+            }
+            Shot::Assistants | Shot::Connect => {
+                self.page = Page::Settings;
+                self.settings.assistants.level = Level::Names;
+                let asked = |minutes: i64, tool: &str, about: &str| Asked {
+                    at: store::now() - 60 * minutes,
+                    client: Client::ClaudeCode,
+                    tool: tool.into(),
+                    level: Level::Names,
+                    about: about.into(),
+                };
+                // Made up. Nothing looked at the settings of real assistants.
+                self.assist.look = Some(Look {
+                    clients: vec![
+                        (Client::ClaudeDesktop, State::Missing),
+                        (Client::ClaudeCode, State::On),
+                        (Client::Codex, State::Off),
+                    ],
+                    asked: vec![
+                        asked(4, "cleanup_candidates", ""),
+                        asked(5, "list_folder", "~/Movies"),
+                        asked(5, "storage_overview", ""),
+                    ],
+                });
+                self.assist.in_view = true;
+                if matches!(shot, Shot::Connect) {
+                    let client = if mode == Theme::Dark { Client::Codex } else { Client::ClaudeDesktop };
+                    self.assist.ask = Some(Ask { client, step: Step::Question });
+                }
+            }
+            Shot::Suggested(topic) => {
+                self.page = Page::named(topic.page()).unwrap_or(Page::Overview);
+                self.settings.assistants.level = Level::Names;
+                self.settings.assistants.apps = true;
+                self.save_choices();
+                self.suggest_for_a_picture(topic);
+                self.assist.only = topic == Topic::Cleanup && mode == Theme::Light;
+            }
+            Shot::QuitWish => {
+                self.page = Page::Memory;
+                self.settings.assistants.level = Level::Names;
+                self.settings.assistants.apps = true;
+                self.suggest_for_a_picture(Topic::Apps);
+                self.open_quit_wish();
             }
             Shot::Report => {
                 self.page = Page::Cleanup;

@@ -101,6 +101,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     {
         return show::show(folder.as_ref());
     }
+    paths::make_private();
     let Ok(_lock) = lock() else { return Ok(()) };
     let events = EventLoop::<Event>::with_user_event()
         .with_activation_policy(ActivationPolicy::Accessory)

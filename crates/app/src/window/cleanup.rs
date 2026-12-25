@@ -112,11 +112,29 @@ impl App {
             });
             return;
         };
-        let items: Vec<&Item> = plan
+        let mut items: Vec<&Item> = plan
             .items
             .iter()
             .filter(|i| !self.gone.contains(&i.target.path))
             .collect();
+        if self.suggestion_card(ui, &items) {
+            // Opens the same question as the button below, about these items only.
+            let wanted = self.suggested();
+            let tasks = items
+                .iter()
+                .filter(|i| wanted.contains(&i.target.path))
+                .map(|i| Task {
+                    item: (*i).clone(),
+                    keeps: None,
+                })
+                .collect();
+            self.ask_to_clean(tasks);
+        }
+        if self.assist.only {
+            // What is ticked and not shown does not go, either.
+            let wanted = self.suggested();
+            items.retain(|i| wanted.contains(&i.target.path));
+        }
         let chosen: Vec<&Item> = items
             .iter()
             .copied()

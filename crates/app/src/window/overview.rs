@@ -78,6 +78,7 @@ impl App {
     }
 
     fn overview_notices(&mut self, ui: &mut Ui, data: &Data) {
+        self.scan_card(ui);
         if !self.full_access {
             let hidden = data.saved.scan.tree.sizes.unreadable;
             let text = format!(

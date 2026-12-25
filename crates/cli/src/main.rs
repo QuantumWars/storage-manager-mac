@@ -1,23 +1,29 @@
-//! The commands for the terminal.
+//! The commands for the terminal. They are a program of their own, without the
+//! Full Disk Access of the app. Otherwise any program could start the app with a
+//! command, and read the names in folders that macOS closes to it.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use crate::format::size;
-use crate::paths::home;
 use scan::{Ledger, Node, Progress, Scan, display_path, volume};
+use shared::format::size;
+use shared::paths::home;
 
 const HELP: &str = "\
-Usage: storage-manager <command>
+Usage: storage-manager-cli <command>
 
   scan [FOLDER] [--json]   explain what uses the disk, or one folder
   clean --dry-run          list what could be cleaned. Clean in the app's window
   live [--json]            what the Mac does now: load, heat, power, traffic
+
+A scan sees what the terminal may see. For all of it, turn on Full Disk Access
+for the terminal, or scan in the app's window.
 ";
 
-pub fn run(args: &[String]) -> ExitCode {
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     // End quietly if the reader of a pipe closes it, as other tools do.
     // SAFETY: no other thread runs yet, and this is the default action.
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
@@ -70,7 +76,7 @@ fn scan_with_progress(root: &Path) -> std::io::Result<(Scan, Duration)> {
 
 /// Two readings with a second between them, since most figures are rates.
 fn live_now(json: bool) -> std::io::Result<()> {
-    use crate::format::{celsius, memory as ram, percent, speed, watts};
+    use shared::format::{celsius, memory as ram, percent, speed, watts};
     use live::usage::{Also, Tracker};
     let (mut monitor, mut tracker) = (live::Monitor::default(), Tracker::default());
     monitor.read(live::Want::ALL);

@@ -1,5 +1,6 @@
 //! The window: its state, the sidebar and the messages from background work.
 
+mod assistants;
 mod chart;
 mod cleanup;
 mod disk;
@@ -33,6 +34,7 @@ use eframe::egui::{
     UiBuilder, ViewportCommand, vec2,
 };
 use scan::Progress;
+use shared::assist::{Decision, Topic};
 use shared::settings::Settings;
 use store::Store;
 
@@ -209,7 +211,10 @@ struct App {
 
     /// Only in the installed app, which holds the menu bar item.
     login: Option<login::Login>,
+    assist: assistants::Page,
     shoot: Option<Shoot>,
+    /// Only takes pictures, so it must not save or change anything.
+    pictures: bool,
 }
 
 pub fn run(shoot: Option<Shoot>) -> ExitCode {
@@ -312,6 +317,8 @@ impl App {
             report: None,
             leaving: false,
             login: login::Login::new(),
+            assist: assistants::Page::default(),
+            pictures: shoot.is_some(),
             shoot,
         }
     }
@@ -335,7 +342,7 @@ impl App {
             .and_then(|s| s.cleanups(LAST).ok())
             .unwrap_or_default();
         log.into_iter()
-            .filter(|c| c.at >= at && c.result.as_deref().is_some_and(work::was_cleaned))
+            .filter(|c| c.at >= at && c.worked())
             .map(|c| c.path.into())
             .collect()
     }
@@ -367,7 +374,10 @@ impl App {
                     self.scanning = None;
                     match result {
                         Ok(data) => self.show_data(data),
-                        Err(e) => self.error = Some(e),
+                        Err(e) => {
+                            self.error = Some(e);
+                            self.scan_failed();
+                        }
                     }
                 }
                 Msg::Planned(plan) => {
@@ -375,6 +385,7 @@ impl App {
                     let paths = suggested.map(|i| i.target.path.clone());
                     self.ticked = paths.filter(|p| !self.gone.contains(p)).collect();
                     self.plan = Some(Arc::new(plan));
+                    self.save_choices();
                 }
                 Msg::Freed(bytes) => {
                     if let Some(c) = &mut self.confirm {
@@ -383,13 +394,32 @@ impl App {
                 }
                 Msg::Cleaned(report) => {
                     self.cleaning = None;
+                    let suggested = self.suggested();
+                    let (mut tried, mut cleaned, mut frees) = (0, 0, 0);
                     for (item, outcome) in &report.done {
+                        let was_suggested = suggested.contains(&item.target.path);
+                        tried += usize::from(was_suggested);
                         if outcome.worked() {
+                            if was_suggested {
+                                cleaned += 1;
+                                frees += item.frees;
+                            }
                             self.gone.insert(item.target.path.clone());
                             self.ticked.remove(&item.target.path);
                             self.picked.remove(&item.target.path);
                         }
                     }
+                    if tried > 0 {
+                        let decision = if cleaned > 0 {
+                            Decision::Done
+                        } else {
+                            Decision::Failed
+                        };
+                        // Not what else went at the same time.
+                        let freed = report.freed.min(frees);
+                        self.answer(Topic::Cleanup, decision, cleaned, freed);
+                    }
+                    self.save_choices();
                     self.past.stale = true;
                     self.report = Some(report);
                 }
@@ -398,6 +428,8 @@ impl App {
                     self.finds = Some(finds);
                 }
                 Msg::Memory(m) => self.memory = Some(m),
+                Msg::Looked(look) => self.assist.look = Some(look),
+                Msg::Connected(result) => self.connected(result),
             }
         }
     }
@@ -452,19 +484,26 @@ impl App {
 
     /// Figures next to the names of the live pages.
     fn values_now(&self) -> Vec<(Page, String)> {
+        let mut out: Vec<(Page, String)> = self
+            .assist
+            .wishes
+            .keys()
+            .filter_map(|topic| Some((Page::named(topic.page())?, "Suggestion".into())))
+            .collect();
         let live = self.feed.live();
         let Some(p) = live.past.back() else {
-            return Vec::new();
+            return out;
         };
         // These are not read every time.
         let last =
             |value: fn(&feed::Point) -> Option<f64>| live.past.iter().rev().take(8).find_map(value);
-        let mut out = vec![
+        // A page shows the first one that is for it.
+        out.extend([
             (Page::Processor, percent(p.cpu)),
             (Page::Memory, percent(p.memory)),
             (Page::Activity, speed(p.read + p.written)),
             (Page::Network, speed(p.received + p.sent)),
-        ];
+        ]);
         out.extend(last(|p| p.battery).map(|b| (Page::Battery, format!("{b:.0}%"))));
         out.extend(last(|p| p.celsius).map(|c| (Page::Sensors, crate::format::celsius(c))));
         out
@@ -671,6 +710,8 @@ impl App {
         self.cleaning_dialog(ctx);
         self.report_dialog(ctx);
         self.quit_dialog(ctx);
+        self.quit_wish_dialog(ctx);
+        self.connect_dialog(ctx);
     }
 
     fn cleaning_dialog(&mut self, ctx: &egui::Context) {
@@ -717,6 +758,10 @@ impl eframe::App for App {
         {
             self.page = page;
         }
+        for (topic, suggestion) in self.feed.suggestions() {
+            self.take_suggestion(topic, suggestion);
+        }
+        self.look_after_wishes();
         let memory = matches!(self.page, Page::Memory | Page::Live) || self.memory.is_none();
         self.watch.store(memory, Relaxed);
         self.shoot_step(ctx);
