@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 publish = false
 
@@ -23,3 +23,10 @@ opt-level = 1
 
 [profile.release]
 strip = "debuginfo"
+
+# For the app that gets installed: smaller programs, after a build of minutes.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true

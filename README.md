@@ -6,14 +6,25 @@ silicon.
 
 ## Install
 
+It needs macOS 14 or newer on Apple silicon, [Rust](https://rustup.rs) 1.97 or newer,
+and the command line tools of Xcode (`xcode-select --install`).
+
 ```sh
-tools/bundle.sh
+tools/bundle.sh                 # build, sign and install in ~/Applications
+tools/bundle.sh --dmg FOLDER    # make a disk image instead, and install nothing
 ```
 
-This builds the app, signs it with your certificate and puts it in
-`~/Applications`. Then turn on Full Disk Access for Storage Manager in System
-Settings, under Privacy & Security. Without it the app can't measure the data of
-Mail, Messages and many other apps, and shows that part as "Not readable".
+The first build takes some minutes, since it makes the programs as small as it can. The
+script signs with the first certificate it finds, or with the one in `SIGN_IDENTITY`. It
+puts the app together in a temporary folder, so only the installed copy is left. The
+app is not notarized, so on another Mac Gatekeeper asks before it opens.
+
+Then turn on Full Disk Access for Storage Manager in System Settings, under Privacy &
+Security. Without it the app can't measure the data of Mail, Messages and many other
+apps, and shows that part as "Not readable".
+
+To remove the app, quit it in the menu bar and delete it from `~/Applications`, and the
+folder `~/Library/Application Support/Storage Manager` with its history.
 
 ## What it does
 
@@ -86,11 +97,13 @@ storage-manager live [--json]
 [Rattle](https://github.com/anthropics/rattle) can check it. Rattle runs only on
 x86-64 Linux, so that check does not run on this Mac.
 
-The history is in `~/Library/Application Support/Storage Manager`, and build files
-are in `~/Library/Caches/storage-manager-build`.
+The history is in `~/Library/Application Support/Storage Manager`. The scripts put build
+files in `~/Library/Caches/storage-manager-build`, which is safe to delete. For `cargo`
+itself, set `CARGO_TARGET_DIR` to the same folder if the project is on an ExFAT drive.
 
 ```sh
 cargo test --workspace
+tools/icon.sh                         # draws assets/icon.icns again
 storage-manager --shoot FOLDER        # pictures of every page, or only of those named after it
 storage-manager-menu --show FOLDER    # text and pictures of every menu bar item
 cargo run --release -p live --example compare   # figures next to those of macOS

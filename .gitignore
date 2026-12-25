@@ -5,3 +5,5 @@
 *.db
 *.db-wal
 *.db-shm
+# Build settings of one Mac, see README
+.cargo/config.toml
