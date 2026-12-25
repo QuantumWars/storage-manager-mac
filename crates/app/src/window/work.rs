@@ -70,6 +70,7 @@ impl Mail {
         let mail = self.clone();
         std::thread::spawn(move || {
             mail.send(work());
+            give_back();
         });
     }
 
@@ -82,6 +83,7 @@ impl Mail {
             if let Some(data) = data {
                 mail.send(Msg::Planned(data.plan(&home)));
             }
+            give_back();
         });
     }
 
@@ -98,6 +100,7 @@ impl Mail {
             if let Ok(data) = result {
                 mail.send(Msg::Planned(data.plan(&home)));
             }
+            give_back();
         });
     }
 
@@ -166,6 +169,16 @@ fn keep(saved: Saved, home: &Path) -> Data {
         eprintln!("could not add to the history: {e}");
     }
     data
+}
+
+/// Hands memory that is no longer in use back to macOS. Otherwise the allocator
+/// keeps it for later, and a large job happens only now and then.
+fn give_back() {
+    unsafe extern "C" {
+        fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+    }
+    // SAFETY: no zone means all of them, and no goal means as much as possible.
+    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
 }
 
 fn clean_all(tasks: Vec<Task>, home: &Path, removed: &AtomicU64) -> Report {

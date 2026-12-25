@@ -2,6 +2,7 @@
 //! checked for color blindness and contrast in both modes.
 
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 use eframe::egui::epaint::RectShape;
@@ -159,6 +160,29 @@ fn wide() -> FontFamily {
 #[derive(Clone)]
 struct Sheen(TextureHandle);
 
+/// A file as memory that macOS reads when it is needed and can drop at any time.
+/// It stays until the end of the program.
+fn mapped(path: &Path) -> Option<&'static [u8]> {
+    use std::os::fd::AsRawFd;
+    let file = std::fs::File::open(path).ok()?;
+    let length = usize::try_from(file.metadata().ok()?.len())
+        .ok()
+        .filter(|l| *l > 0)?;
+    // SAFETY: a new private mapping of an open file, for reading only. It is never
+    // unmapped. The file is on the sealed volume of macOS, so it does not change.
+    unsafe {
+        let start = libc::mmap(
+            std::ptr::null_mut(),
+            length,
+            libc::PROT_READ,
+            libc::MAP_PRIVATE,
+            file.as_raw_fd(),
+            0,
+        );
+        (start != libc::MAP_FAILED).then(|| std::slice::from_raw_parts(start.cast(), length))
+    }
+}
+
 pub fn install(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let mut plain = fonts
@@ -177,9 +201,9 @@ pub fn install(ctx: &egui::Context) {
         ),
     ];
     let mut names = Vec::new();
-    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/SFNS.ttf") {
+    if let Some(bytes) = mapped(Path::new("/System/Library/Fonts/SFNS.ttf")) {
         for (name, axes) in cuts {
-            let mut font = FontData::from_owned(bytes.clone());
+            let mut font = FontData::from_static(bytes);
             font.tweak.coords =
                 egui::epaint::text::VariationCoords::new(axes.iter().map(|(tag, v)| (*tag, *v)));
             fonts.font_data.insert(name.into(), Arc::new(font));

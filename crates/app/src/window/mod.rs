@@ -223,6 +223,8 @@ pub fn run(shoot: Option<Shoot>) -> ExitCode {
             } else {
                 "Taking pictures"
             })
+            // An empty one leaves the icon of the app in the Dock as it is.
+            .with_icon(egui::IconData::default())
             .with_active(real)
             .with_mouse_passthrough(!real)
             .with_inner_size(vec2(1180.0, 800.0))

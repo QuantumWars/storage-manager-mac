@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use crate::artifacts::ArtifactKind;
 use crate::bulk::{self, Buffer, Kind};
 
-/// Files of at least this size get their own node.
-pub const FILE_NODE_MIN: u64 = 1 << 20;
+/// Files and folders of at least this size get their own node.
+pub const NODE_MIN: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sizes {
@@ -61,13 +61,19 @@ pub struct Node {
     pub newest: i64,
     /// Set for a file, `None` for a folder.
     pub file: Option<FileId>,
-    /// Largest first. Folders under 1 MiB keep only their totals.
+    /// Largest first. What is under 1 MiB counts in the sizes, but has no node.
     pub children: Vec<Node>,
 }
 
 impl Node {
     pub fn is_dir(&self) -> bool {
         self.file.is_none()
+    }
+
+    /// Most folders are tiny. Together they would take most of the memory, and no
+    /// page can show them.
+    fn is_worth_a_node(&self) -> bool {
+        self.sizes.on_disk >= NODE_MIN || self.sizes.logical >= NODE_MIN
     }
 
     pub fn child(&self, name: &OsStr) -> Option<&Node> {
@@ -201,7 +207,7 @@ impl Walk<'_> {
                 }
                 node.sizes.add(&s);
                 node.newest = node.newest.max(e.mtime);
-                if e.kind == Kind::File && e.logical >= FILE_NODE_MIN && !e.dataless {
+                if e.kind == Kind::File && e.logical >= NODE_MIN && !e.dataless {
                     node.children.push(Node {
                         name: OsStr::from_bytes(e.name).into(),
                         sizes: s,
@@ -240,7 +246,9 @@ impl Walk<'_> {
                 Some(kind) => found.push((kind, path.join(&child.name), child.sizes)),
                 None => node.newest = node.newest.max(child.newest),
             }
-            node.children.push(child);
+            if child.is_worth_a_node() {
+                node.children.push(child);
+            }
         }
         if !found.is_empty() {
             let mut all = self.artifacts.lock().unwrap_or_else(|e| e.into_inner());
@@ -252,14 +260,10 @@ impl Walk<'_> {
             }));
         }
 
-        if node.sizes.on_disk < FILE_NODE_MIN && node.sizes.logical < FILE_NODE_MIN {
-            node.children = Vec::new();
-        } else {
-            node.children.sort_unstable_by(|a, b| {
-                b.sizes.on_disk.cmp(&a.sizes.on_disk).then_with(|| a.name.cmp(&b.name))
-            });
-            node.children.shrink_to_fit();
-        }
+        node.children.sort_unstable_by(|a, b| {
+            b.sizes.on_disk.cmp(&a.sizes.on_disk).then_with(|| a.name.cmp(&b.name))
+        });
+        node.children.shrink_to_fit();
         node
     }
 }
