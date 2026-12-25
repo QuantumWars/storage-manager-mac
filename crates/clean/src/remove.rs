@@ -31,6 +31,11 @@ pub struct Target {
 }
 
 impl Target {
+    /// Tells if this very file is still there, unchanged.
+    pub fn is_unchanged(&self) -> bool {
+        Target::now(&self.path).as_ref() == Some(self)
+    }
+
     pub fn now(path: &Path) -> Option<Target> {
         use std::os::unix::fs::MetadataExt;
         let m = std::fs::symlink_metadata(path).ok()?;

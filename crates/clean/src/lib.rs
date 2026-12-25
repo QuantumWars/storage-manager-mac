@@ -1,10 +1,11 @@
 //! Proposes what to clean, and cleans what the person approved.
 
+pub mod finds;
 mod propose;
 mod remove;
 mod running;
 
-pub use propose::{Group, Item, Plan, item_for_choice, propose};
+pub use propose::{Group, Item, Plan, days_since, item_for_choice, propose};
 pub use remove::{Outcome, Target, clean_item, true_path};
 pub use running::Running;
 pub use rules::{Origin, Refusal, Verdict};
