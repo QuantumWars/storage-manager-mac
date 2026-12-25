@@ -40,6 +40,7 @@ pub struct Point {
 #[derive(Default)]
 pub struct Live {
     pub now: Option<Snapshot>,
+    pub system: Option<memory::System>,
     pub past: VecDeque<Point>,
     pub usage: Usage,
     pub top_speeds: [Option<f64>; 2],
@@ -120,7 +121,8 @@ impl Feed {
     /// Tells which page is drawn now.
     pub fn shows(&self, page: Page) {
         *lock(&self.page) = page;
-        self.drawn.store(self.start.elapsed().as_millis() as u64, Relaxed);
+        self.drawn
+            .store(self.start.elapsed().as_millis() as u64, Relaxed);
     }
 
     /// A page that the menu bar item asked for.
@@ -130,7 +132,7 @@ impl Feed {
 
     fn is_seen(&self) -> bool {
         let now = self.start.elapsed().as_millis() as u64;
-        now.saturating_sub(self.drawn.load(Relaxed)) < 3 * STEP.as_millis() as u64
+        now.saturating_sub(self.drawn.load(Relaxed)) < 8 * STEP.as_millis() as u64
     }
 }
 
@@ -142,6 +144,8 @@ struct Reader {
     awake: Every,
     devices: Every,
     official: Every,
+    /// The sidebar shows some figures on every page, but not each new one.
+    sidebar: Every,
 }
 
 impl Reader {
@@ -154,6 +158,7 @@ impl Reader {
             awake: Every::seconds(6),
             devices: Every::seconds(60),
             official: Every::seconds(3600),
+            sidebar: Every::seconds(10),
         }
     }
 
@@ -162,28 +167,51 @@ impl Reader {
         let all = feed.all.load(Relaxed);
         let seen = all || (page.is_live() && feed.is_seen());
         let on = |wanted: &[Page]| all || (seen && wanted.contains(&page));
+        let sidebar = self.sidebar.due() && feed.is_seen();
         let want = if seen {
             Want::ALL
         } else {
-            Want { gpu: true, power: false, sensors: false, battery: false }
+            Want {
+                gpu: true,
+                power: false,
+                sensors: sidebar,
+                battery: sidebar,
+            }
         };
         let now = self.monitor.read(want);
         // Nothing slow happens while the figures are locked.
-        let apps = on(&[Page::Live, Page::Processor, Page::Activity, Page::Network, Page::Battery]);
-        let also = Also { gpu: on(&[Page::Processor]), network: on(&[Page::Network]) };
-        let usage = apps.then(|| self.tracker.read(also)).filter(|u| u.seconds < 60.0);
-        let health = (on(&[Page::Activity, Page::Live]) && self.health.due()).then(live::disk::health);
+        let apps = on(&[
+            Page::Live,
+            Page::Processor,
+            Page::Activity,
+            Page::Network,
+            Page::Battery,
+        ]);
+        let also = Also {
+            gpu: on(&[Page::Processor]),
+            network: on(&[Page::Network]),
+        };
+        let usage = apps
+            .then(|| self.tracker.read(also))
+            .filter(|u| u.seconds < 60.0);
+        let overview = page == Page::Overview && feed.is_seen();
+        let health = ((overview || on(&[Page::Activity, Page::Live])) && self.health.due())
+            .then(live::disk::health);
         let link = (on(&[Page::Network]) && self.link.due()).then(live::net::link);
         let awake = (on(&[Page::Battery]) && self.awake.due()).then(awake);
         let devices = (on(&[Page::Battery]) && self.devices.due()).then(battery::devices);
         let official = (on(&[Page::Battery]) && self.official.due()).then(battery::official_health);
-        let memory = memory::system().map_or(0.0, |s| s.used() as f64 / s.total.max(1) as f64);
+        let system = memory::system().ok();
+        let memory = system
+            .as_ref()
+            .map_or(0.0, |s| s.used() as f64 / s.total.max(1) as f64);
         {
             let mut l = feed.live();
             if l.past.len() == KEPT {
                 l.past.pop_front();
             }
             l.past.push_back(point(&now, memory));
+            l.system = system;
             l.top_speeds = self.monitor.top_speeds();
             if seen {
                 l.now = Some(now);
@@ -207,7 +235,7 @@ impl Reader {
                 l.official_health = official;
             }
         }
-        if seen {
+        if seen || sidebar {
             ctx.request_repaint();
         }
     }

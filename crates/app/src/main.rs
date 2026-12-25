@@ -11,8 +11,11 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None => window::run(None),
         Some("--shoot") => {
-            let scan_first = args.get(2).is_some_and(|a| a == "scan");
-            window::run(args.get(1).map(|folder| window::Shoot::new(folder.into(), scan_first)))
+            let words = args.iter().skip(2).cloned().collect();
+            window::run(
+                args.get(1)
+                    .map(|folder| window::Shoot::new(folder.into(), words)),
+            )
         }
         Some(_) => cli::run(&args),
     }

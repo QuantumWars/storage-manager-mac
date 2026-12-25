@@ -19,8 +19,8 @@ Mail, Messages and many other apps, and shows that part as "Not readable".
 
 | Page | Purpose |
 |---|---|
-| Overview | Splits the whole disk into named parts that add up to its size |
-| Storage map | Shows folders as areas. Click to open one, right-click for Finder and Trash |
+| Overview | Splits the whole disk into named parts that add up to its size, as rings |
+| Storage map | Shows folders inside folders as areas, in the color of what they hold. Click to open one, right-click for Finder and Trash |
 | Clean up | Lists caches and build folders, with the space that each would really free |
 | Redundant files | Finds exact duplicates, large old files and leftovers of removed apps |
 | History | Shows what grew since an earlier scan, and every cleanup |
@@ -91,11 +91,14 @@ are in `~/Library/Caches/storage-manager-build`.
 
 ```sh
 cargo test --workspace
-storage-manager --shoot FOLDER        # pictures of every page
+storage-manager --shoot FOLDER        # pictures of every page, or only of those named after it
 storage-manager-menu --show FOLDER    # text and pictures of every menu bar item
 cargo run --release -p live --example compare   # figures next to those of macOS
 cargo run --release -p live --example cost      # processor time of each reading
 ```
+
+The window that takes the pictures ignores the mouse and the keyboard, and never cleans
+or quits anything.
 
 The research behind the design is in [docs/research.md](docs/research.md), and the plan
 of the live monitor in [docs/monitor.md](docs/monitor.md). The monitor is inspired by

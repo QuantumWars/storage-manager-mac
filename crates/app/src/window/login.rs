@@ -24,10 +24,9 @@ impl Login {
         Some(Login { service, on })
     }
 
-    pub fn checkbox(&mut self, ui: &mut Ui) -> Result<(), String> {
+    pub fn switch(&mut self, ui: &mut Ui) -> Result<(), String> {
         let mut on = self.on;
-        let hint = "Keeps the menu bar item, its alerts and the memory history running";
-        if !ui.checkbox(&mut on, "Start at login").on_hover_text(hint).changed() {
+        if !super::theme::switch(ui, &mut on, "Start at login").changed() {
             return Ok(());
         }
         // SAFETY: the service is valid for as long as `self` is.
@@ -39,7 +38,12 @@ impl Login {
             }
         };
         self.on = is_on(&self.service);
-        done.map_err(|e| format!("macOS did not change the login item: {}", e.localizedDescription()))
+        done.map_err(|e| {
+            format!(
+                "macOS did not change the login item: {}",
+                e.localizedDescription()
+            )
+        })
     }
 }
 
