@@ -6,7 +6,7 @@ use scan::Category;
 use super::theme::{self, Status, theme};
 use super::{App, Page};
 use crate::data::Data;
-use crate::format::size;
+use crate::format::{count, size};
 use crate::paths;
 
 impl App {
@@ -24,6 +24,17 @@ impl App {
             }
         }
 
+        if !self.gone.is_empty() && self.scanning.is_none() {
+            let now = scan::volume::free_now().map_or(String::new(), |f| {
+                format!(" {} are free now.", size(f))
+            });
+            let items = count(self.gone.len(), "item was", "items were");
+            let text = format!("{items} cleaned since this scan, which still counts them.{now}");
+            if theme::notice(ui, Status::Good, &text, Some("Scan again")) {
+                self.start_scan();
+            }
+        }
+
         let free = data.ledger.bytes(Category::Free);
         let suggested = self.plan.as_ref().map(|plan| {
             let left = |i: &&clean::Item| i.suggested && !self.gone.contains(&i.target.path);
@@ -33,7 +44,7 @@ impl App {
         theme::columns(ui, 3, |ui, i| match i {
             0 => theme::tile(
                 ui,
-                "Free",
+                "Free at the scan",
                 &size(free),
                 &format!("of {}", size(data.ledger.size)),
             ),

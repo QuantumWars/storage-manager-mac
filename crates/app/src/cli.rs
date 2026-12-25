@@ -14,6 +14,7 @@ Usage: storage-manager <command>
 
   scan [FOLDER] [--json]   explain what uses the disk, or one folder
   clean --dry-run          list what could be cleaned. Clean in the app's window
+  live [--json]            what the Mac does now: load, heat, power, traffic
 ";
 
 pub fn run(args: &[String]) -> ExitCode {
@@ -26,6 +27,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let done = match words.as_slice() {
         ["scan"] => scan_disk(flags.contains(&"--json")),
         ["scan", folder] => scan_folder(Path::new(folder)),
+        ["live"] => live_now(flags.contains(&"--json")),
         ["clean"] if flags.contains(&"--dry-run") => dry_run(),
         _ => {
             print!("{HELP}");
@@ -64,6 +66,69 @@ fn scan_with_progress(root: &Path) -> std::io::Result<(Scan, Duration)> {
         result
     });
     Ok((result?, start.elapsed()))
+}
+
+/// Two readings with a second between them, since most figures are rates.
+fn live_now(json: bool) -> std::io::Result<()> {
+    use crate::format::{celsius, memory as ram, percent, speed, watts};
+    use live::usage::{Also, Tracker};
+    let (mut monitor, mut tracker) = (live::Monitor::default(), Tracker::default());
+    monitor.read(live::Want::ALL);
+    tracker.read(Also::default());
+    std::thread::sleep(Duration::from_secs(1));
+    let now = monitor.read(live::Want::ALL);
+    let usage = tracker.read(Also::default());
+    let system = memory::system()?;
+    let health = live::disk::health();
+    let sensors = now.sensors.clone().unwrap_or_default();
+    let heat = sensors.at(live::Place::Processor).map(|h| h.mean);
+    let gpu = now.gpu.unwrap_or_default();
+    let top = usage.top(8, |c| c.cpu);
+    let share = |a: &live::usage::App| a.used.cpu as f64 / 1e9 / usage.seconds.max(0.001);
+    if json {
+        let apps: Vec<_> = top
+            .iter()
+            .map(|a| serde_json::json!({"name": a.name, "cores": share(a)}))
+            .collect();
+        let out = serde_json::json!({
+            "processor": now.cpu.load, "graphics": gpu.load,
+            "memory_used": system.used(), "memory_total": system.total,
+            "memory_pressure": system.pressure.label(), "swap_used": system.swap_used,
+            "disk_read_per_second": now.disk.down, "disk_written_per_second": now.disk.up,
+            "received_per_second": now.net.down, "sent_per_second": now.net.up,
+            "processor_celsius": heat, "watts": sensors.total_watts,
+            "fans_rpm": sensors.fans.iter().map(|f| f.rpm).collect::<Vec<_>>(),
+            "battery_percent": now.battery.as_ref().map(|b| b.percent),
+            "ssd_life_used_percent": health.map(|h| h.used_percent),
+            "ssd_written": health.map(|h| h.written), "busiest_apps": apps,
+        });
+        println!("{out:#}");
+        return Ok(());
+    }
+    let line = |name: &str, value: String| println!("{name:<14} {value}");
+    line("Processor", percent(now.cpu.load.into()));
+    line("Graphics", percent(gpu.load.into()));
+    let pressure = system.pressure.label().to_lowercase();
+    line("Memory", format!("{} of {}, pressure {pressure}", ram(system.used()), ram(system.total)));
+    line("Disk", format!("reads {}, writes {}", speed(now.disk.down), speed(now.disk.up)));
+    line("Network", format!("receives {}, sends {}", speed(now.net.down), speed(now.net.up)));
+    if let Some(heat) = heat {
+        line("Heat", celsius(heat));
+    }
+    if let Some(w) = sensors.total_watts {
+        line("Power", watts(w));
+    }
+    if let Some(b) = &now.battery {
+        line("Battery", format!("{}%, health {}%", b.percent, b.health_percent()));
+    }
+    if let Some(h) = health {
+        line("SSD", format!("{}% of its life used, {} written", h.used_percent, size(h.written)));
+    }
+    println!("\nBusiest apps. 100% is one core.");
+    for a in top {
+        println!("  {:>5}  {}", percent(share(a)), a.name);
+    }
+    Ok(())
 }
 
 fn scan_disk(json: bool) -> std::io::Result<()> {

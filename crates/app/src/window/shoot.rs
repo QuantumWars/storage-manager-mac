@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use eframe::egui::{ColorImage, Context, Theme, ViewportCommand};
 
+use super::chart::Range;
 use super::files::Tab;
 use super::{App, Page};
 
@@ -27,7 +28,49 @@ impl Shoot {
 }
 
 const SETTLE: u32 = 12;
-const STEPS: usize = 16;
+
+/// What a picture shows.
+#[derive(Clone, Copy)]
+enum Shot {
+    Page(Page, Theme),
+    OpenCategory,
+    Home,
+    Question,
+    Files(Tab),
+    Report,
+    Past(Page),
+}
+
+const SHOTS: [Shot; 28] = [
+    Shot::Page(Page::Overview, Theme::Light),
+    Shot::Page(Page::Map, Theme::Light),
+    Shot::Page(Page::Cleanup, Theme::Light),
+    Shot::Page(Page::Files, Theme::Light),
+    Shot::Page(Page::History, Theme::Light),
+    Shot::Page(Page::Live, Theme::Light),
+    Shot::Page(Page::Processor, Theme::Light),
+    Shot::Page(Page::Memory, Theme::Light),
+    Shot::Page(Page::Activity, Theme::Light),
+    Shot::Page(Page::Network, Theme::Light),
+    Shot::Page(Page::Battery, Theme::Light),
+    Shot::Page(Page::Sensors, Theme::Light),
+    Shot::Page(Page::Settings, Theme::Light),
+    Shot::OpenCategory,
+    Shot::Home,
+    Shot::Question,
+    Shot::Files(Tab::Old),
+    Shot::Files(Tab::Leftovers),
+    Shot::Report,
+    Shot::Past(Page::Processor),
+    Shot::Past(Page::Battery),
+    Shot::Page(Page::Overview, Theme::Dark),
+    Shot::Page(Page::Map, Theme::Dark),
+    Shot::Page(Page::Live, Theme::Dark),
+    Shot::Page(Page::Activity, Theme::Dark),
+    Shot::Page(Page::Sensors, Theme::Dark),
+    Shot::Page(Page::Memory, Theme::Dark),
+    Shot::Page(Page::Settings, Theme::Dark),
+];
 
 fn save(path: &Path, image: &ColorImage) -> Result<(), Box<dyn std::error::Error>> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
@@ -38,28 +81,36 @@ fn save(path: &Path, image: &ColorImage) -> Result<(), Box<dyn std::error::Error
 }
 
 impl App {
-    /// Sets the window up for a step, and gives the name of its picture.
+    /// Sets the window up for a picture, and gives its name.
     fn shoot_set(&mut self, ctx: &Context, step: usize) -> String {
-        ctx.set_theme(if (9..13).contains(&step) { Theme::Dark } else { Theme::Light });
+        let shot = SHOTS[step];
+        let mode = if let Shot::Page(_, mode) = shot { mode } else { Theme::Light };
+        ctx.set_theme(mode);
         ctx.all_styles_mut(|s| s.animation_time = 0.0);
         self.confirm = None;
         self.report = None;
         self.open_category = None;
         self.files_tab = Tab::Copies;
-        match step {
-            0..6 => self.page = Page::ALL[step],
-            6 => {
+        self.range = Range::Now;
+        match shot {
+            Shot::Page(page, _) => self.page = page,
+            Shot::Past(page) => {
+                self.page = page;
+                self.range = Range::Day;
+            }
+            Shot::OpenCategory => {
                 self.page = Page::Overview;
                 self.open_category = Some(scan::Category::Caches);
             }
-            7 => {
+            Shot::Home => {
                 let home = self.home.clone();
                 self.show_in_map(&home);
             }
-            8 => {
+            Shot::Question => {
                 self.page = Page::Cleanup;
                 let tasks = self.plan.as_ref().map(|p| {
-                    let items = p.items.iter().filter(|i| i.suggested).cloned();
+                    let left = |i: &&clean::Item| self.ticked.contains(&i.target.path);
+                    let items = p.items.iter().filter(left).cloned();
                     items.map(|item| super::Task { item, keeps: None }).collect()
                 });
                 // Only shows the question. Nothing here answers it.
@@ -68,18 +119,11 @@ impl App {
                     frees: Some(1_234_567_890),
                 });
             }
-            9..13 => {
-                self.page = [Page::Overview, Page::Map, Page::Cleanup, Page::Memory][step - 9];
-            }
-            13 => {
+            Shot::Files(tab) => {
                 self.page = Page::Files;
-                self.files_tab = Tab::Old;
+                self.files_tab = tab;
             }
-            14 => {
-                self.page = Page::Files;
-                self.files_tab = Tab::Leftovers;
-            }
-            _ => {
+            Shot::Report => {
                 self.page = Page::Cleanup;
                 // Made up, to see the dialog. Nothing was cleaned.
                 let items = self.plan.iter().flat_map(|p| p.items.iter().take(3).cloned());
@@ -92,7 +136,7 @@ impl App {
                     Some(super::Report { done: items.zip(outcomes).collect(), freed: 1 << 30 });
             }
         }
-        let mode = if (9..13).contains(&step) { "dark" } else { "light" };
+        let mode = if mode == Theme::Dark { "dark" } else { "light" };
         format!("{step:02}-{mode}-{}.png", self.page.label().replace(' ', "-").to_lowercase())
     }
 
@@ -102,11 +146,18 @@ impl App {
             shoot.scan_first = false;
             self.start_scan();
         }
-        let ready = self.plan.is_some() && self.memory.is_some() && self.scanning.is_none();
-        if ready && self.finds.is_none() && self.finding.is_none() {
-            if let Some(data) = self.data.clone() {
-                self.start_finds(&data);
-            }
+        self.feed.all.store(true, Relaxed);
+        let enough = |live: &super::feed::Live| live.past.len() > 12 && live.usage.seconds > 0.0;
+        let ready = self.plan.is_some()
+            && self.memory.is_some()
+            && self.scanning.is_none()
+            && enough(&self.feed.live());
+        if ready
+            && self.finds.is_none()
+            && self.finding.is_none()
+            && let Some(data) = self.data.clone()
+        {
+            self.start_finds(&data);
         }
         if !ready || self.finds.is_none() {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
@@ -115,9 +166,9 @@ impl App {
         }
         ctx.request_repaint();
         ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
-        if shoot.step >= STEPS {
+        if shoot.step >= SHOTS.len() {
             // Leave once every picture is on the disk.
-            if shoot.saved.load(Relaxed) >= STEPS {
+            if shoot.saved.load(Relaxed) >= SHOTS.len() {
                 ctx.send_viewport_cmd(ViewportCommand::Close);
             }
             self.shoot = Some(shoot);

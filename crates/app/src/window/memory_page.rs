@@ -44,12 +44,16 @@ fn advice(s: &System) -> (Status, String) {
 }
 
 /// Apps that a person opened and may quit. Parts of macOS stay out.
-fn can_quit(app: &memory::App) -> bool {
+pub fn may_quit(name: &str, path: &Path, is_app: bool) -> bool {
     let places = ["/Applications", "/System/Applications"];
     let home = crate::paths::home().join("Applications");
-    app.is_app
-        && app.name != "Storage Manager"
-        && (places.iter().any(|p| app.path.starts_with(p)) || app.path.starts_with(home))
+    is_app
+        && name != "Storage Manager"
+        && (places.iter().any(|p| path.starts_with(p)) || path.starts_with(home))
+}
+
+pub fn can_quit(app: &memory::App) -> bool {
+    may_quit(&app.name, &app.path, app.is_app)
 }
 
 impl App {
@@ -140,6 +144,7 @@ impl App {
             .allow_axis_zoom_drag(false)
             .show_background(false)
             .show_grid([false, true])
+            .x_grid_spacer(|input| super::chart::even_times(input.bounds))
             .x_axis_formatter(|mark, _| clock(mark.value as i64))
             .y_axis_formatter(|mark, _| format!("{:.0} GB", mark.value))
             .label_formatter(|at| match at {

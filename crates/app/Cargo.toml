@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 clean.workspace = true
 libc.workspace = true
+live.workspace = true
 memory.workspace = true
 scan.workspace = true
 shared.workspace = true

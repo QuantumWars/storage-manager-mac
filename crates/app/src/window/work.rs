@@ -133,7 +133,7 @@ impl Mail {
             let mut round = 0u32;
             loop {
                 if wanted.load(Relaxed) {
-                    if round % 5 == 0 {
+                    if round.is_multiple_of(5) {
                         all = memory::footprints_of_all();
                     }
                     round += 1;
@@ -218,6 +218,12 @@ fn clean_one(
     outcome
 }
 
+/// Tells from the text in the log if something was cleaned. The text comes from
+/// `describe`.
+pub fn was_cleaned(result: &str) -> bool {
+    ["Deleted", "Cleaned with ", "Moved to the Trash"].iter().any(|r| result.starts_with(r))
+}
+
 pub fn describe(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Deleted { left: 0, .. } => "Deleted".into(),
@@ -244,6 +250,20 @@ mod tests {
         std::fs::write(&file, "same").unwrap();
         let item = clean::item_for_choice(&file, &home, 4, "copy".into()).unwrap();
         (home, Task { item, keeps: None })
+    }
+
+    #[test]
+    fn the_log_tells_what_was_cleaned() {
+        let outcomes = [
+            Outcome::Deleted { files: 3, left: 0 },
+            Outcome::Deleted { files: 3, left: 1 },
+            Outcome::ByTool("npm cache clean --force".into()),
+            Outcome::Trashed("/x".into()),
+            Outcome::Failed("The disk said no".into()),
+        ];
+        for o in &outcomes {
+            assert_eq!(was_cleaned(&describe(o)), o.worked(), "{o:?}");
+        }
     }
 
     #[test]

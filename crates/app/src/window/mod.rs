@@ -1,12 +1,17 @@
 //! The window: its state, the sidebar and the messages from background work.
 
+mod chart;
 mod cleanup;
+mod feed;
 mod files;
 mod history;
+mod live_pages;
 mod login;
 mod map;
 mod memory_page;
 mod overview;
+mod power_pages;
+mod settings_page;
 mod shoot;
 mod theme;
 mod treemap;
@@ -22,6 +27,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use eframe::egui::{self, CentralPanel, Frame, Margin, Panel, ScrollArea, Ui, vec2};
 use scan::Progress;
+use shared::settings::Settings;
 use store::Store;
 
 use crate::data::Data;
@@ -37,13 +43,35 @@ pub enum Page {
     Map,
     Cleanup,
     Files,
-    Memory,
     History,
+    Live,
+    Processor,
+    Memory,
+    Activity,
+    Network,
+    Battery,
+    Sensors,
+    Settings,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] =
-        [Page::Overview, Page::Map, Page::Cleanup, Page::Files, Page::Memory, Page::History];
+    /// The sidebar, in groups.
+    const GROUPS: [(&'static str, &'static [Page]); 3] = [
+        ("Storage", &[Page::Overview, Page::Map, Page::Cleanup, Page::Files, Page::History]),
+        (
+            "This Mac now",
+            &[
+                Page::Live,
+                Page::Processor,
+                Page::Memory,
+                Page::Activity,
+                Page::Network,
+                Page::Battery,
+                Page::Sensors,
+            ],
+        ),
+        ("", &[Page::Settings]),
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -51,9 +79,26 @@ impl Page {
             Page::Map => "Storage map",
             Page::Cleanup => "Clean up",
             Page::Files => "Redundant files",
-            Page::Memory => "Memory",
             Page::History => "History",
+            Page::Live => "Live",
+            Page::Processor => "Processor",
+            Page::Memory => "Memory",
+            Page::Activity => "Disk activity",
+            Page::Network => "Network",
+            Page::Battery => "Battery",
+            Page::Sensors => "Sensors",
+            Page::Settings => "Settings",
         }
+    }
+
+    fn named(label: &str) -> Option<Page> {
+        let mut all = Page::GROUPS.iter().flat_map(|(_, pages)| pages.iter().copied());
+        all.find(|p| p.label() == label)
+    }
+
+    /// Shows figures that change all the time.
+    fn is_live(self) -> bool {
+        Page::GROUPS[1].1.contains(&self)
     }
 }
 
@@ -98,6 +143,11 @@ struct App {
 
     past: history::Past,
 
+    feed: Arc<feed::Feed>,
+    range: chart::Range,
+    charted: chart::Past,
+    settings: Settings,
+
     confirm: Option<Confirm>,
     cleaning: Option<(usize, Arc<AtomicU64>)>,
     report: Option<Report>,
@@ -112,7 +162,7 @@ pub fn run(shoot: Option<Shoot>) -> ExitCode {
         viewport: egui::ViewportBuilder::default()
             .with_title("Storage Manager")
             .with_inner_size(vec2(1120.0, 740.0))
-            .with_min_inner_size(vec2(860.0, 560.0)),
+            .with_min_inner_size(vec2(900.0, 640.0)),
         ..Default::default()
     };
     let done = eframe::run_native(
@@ -175,6 +225,10 @@ impl App {
             samples: Vec::new(),
             quit: None,
             past: history::Past::default(),
+            feed: feed::Feed::start(ctx.clone()),
+            range: chart::Range::Now,
+            charted: chart::Past::default(),
+            settings: Settings::load(&paths::settings()),
             confirm: None,
             cleaning: None,
             report: None,
@@ -192,10 +246,21 @@ impl App {
         }
     }
 
+    /// What the log says was cleaned after a scan. The scan may be from before
+    /// the app was opened, and still list it.
+    fn cleaned_since(&self, at: i64) -> HashSet<PathBuf> {
+        const LAST: u32 = 5000;
+        let log = self.store.as_ref().and_then(|s| s.cleanups(LAST).ok()).unwrap_or_default();
+        log.into_iter()
+            .filter(|c| c.at >= at && c.result.as_deref().is_some_and(work::was_cleaned))
+            .map(|c| c.path.into())
+            .collect()
+    }
+
     fn show_data(&mut self, data: Arc<Data>) {
         self.plan = None;
         self.ticked.clear();
-        self.gone.clear();
+        self.gone = self.cleaned_since(data.saved.at);
         self.finds = None;
         self.picked.clear();
         self.past.stale = true;
@@ -224,7 +289,8 @@ impl App {
                 }
                 Msg::Planned(plan) => {
                     let suggested = plan.items.iter().filter(|i| i.suggested);
-                    self.ticked = suggested.map(|i| i.target.path.clone()).collect();
+                    let paths = suggested.map(|i| i.target.path.clone());
+                    self.ticked = paths.filter(|p| !self.gone.contains(p)).collect();
                     self.plan = Some(Arc::new(plan));
                 }
                 Msg::Freed(bytes) => {
@@ -270,32 +336,19 @@ impl App {
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.label(theme::strong("Storage Manager").size(15.0));
-        ui.add_space(10.0);
-        ui.spacing_mut().item_spacing.y = 2.0;
-        for page in Page::ALL {
-            let on = self.page == page;
-            let button = theme::choice(ui, page.label(), on)
-                .frame(on)
-                .min_size(vec2(ui.available_width(), 28.0));
-            let left = egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
-            let clicked = ui
-                .allocate_ui_with_layout(vec2(ui.available_width(), 28.0), left, |ui| {
-                    ui.add(button.right_text(""))
-                })
-                .inner
-                .clicked();
-            if clicked {
-                self.page = page;
+        ui.spacing_mut().item_spacing.y = 1.0;
+        for (name, pages) in Page::GROUPS {
+            ui.add_space(9.0);
+            if !name.is_empty() {
+                ui.label(theme::small(ui, name));
+                ui.add_space(2.0);
+            }
+            for page in pages {
+                self.page_button(ui, *page);
             }
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(6.0);
-            if let Some(login) = &mut self.login {
-                if let Err(e) = login.checkbox(ui) {
-                    self.error = Some(e);
-                }
-                ui.add_space(8.0);
-            }
             if let Some(progress) = self.scanning.clone() {
                 if ui.button("Stop").clicked() {
                     progress.cancel.store(true, Relaxed);
@@ -319,16 +372,36 @@ impl App {
         });
     }
 
+    fn page_button(&mut self, ui: &mut Ui, page: Page) {
+        const HEIGHT: f32 = 26.0;
+        let on = self.page == page;
+        let size = vec2(ui.available_width(), HEIGHT);
+        let button = theme::choice(ui, page.label(), on).frame(on).min_size(size);
+        let left = egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+        let button =
+            ui.allocate_ui_with_layout(size, left, |ui| ui.add(button.right_text(""))).inner;
+        if button.clicked() {
+            self.page = page;
+        }
+    }
+
     fn page(&mut self, ui: &mut Ui) {
-        if let Some(error) = self.error.clone() {
-            if theme::notice(ui, Status::Warning, &error, Some("Dismiss")) {
-                self.error = None;
-            }
+        if let Some(error) = self.error.clone()
+            && theme::notice(ui, Status::Warning, &error, Some("Dismiss"))
+        {
+            self.error = None;
         }
         match self.page {
-            Page::Memory => return self.memory_page(ui),
             Page::History => return self.history_page(ui),
-            _ => {}
+            Page::Live => return self.live_page(ui),
+            Page::Processor => return self.processor_page(ui),
+            Page::Memory => return self.memory_page(ui),
+            Page::Activity => return self.activity_page(ui),
+            Page::Network => return self.network_page(ui),
+            Page::Battery => return self.battery_page(ui),
+            Page::Sensors => return self.sensors_page(ui),
+            Page::Settings => return self.settings_page(ui),
+            Page::Overview | Page::Map | Page::Cleanup | Page::Files => {}
         }
         let Some(data) = self.data.clone() else {
             ui.add_space(120.0);
@@ -362,7 +435,7 @@ impl App {
             Page::Map => self.map_page(ui, &data),
             Page::Cleanup => self.cleanup_page(ui),
             Page::Files => self.files_page(ui, &data),
-            Page::Memory | Page::History => {}
+            _ => {}
         }
     }
 
@@ -391,12 +464,16 @@ impl eframe::App for App {
     /// Also runs while the window is hidden, when nothing is drawn.
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.receive();
-        self.watch.store(self.page == Page::Memory || self.memory.is_none(), Relaxed);
+        if let Some(page) = self.feed.wanted_page().and_then(|label| Page::named(&label)) {
+            self.page = page;
+        }
+        let memory = matches!(self.page, Page::Memory | Page::Live) || self.memory.is_none();
+        self.watch.store(memory, Relaxed);
         self.shoot_step(ctx);
     }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-
+        self.feed.shows(self.page);
         let side = Frame::new().fill(theme(ui).surface).inner_margin(Margin::same(12));
         Panel::left("pages").exact_size(178.0).resizable(false).frame(side).show(ui, |ui| {
             self.sidebar(ui);
@@ -413,5 +490,20 @@ impl eframe::App for App {
             }
         });
         self.dialogs(&ui.ctx().clone());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shared::settings::Kind;
+
+    #[test]
+    fn menu_bar_items_lead_to_pages() {
+        for kind in Kind::ALL {
+            assert!(Page::named(kind.page()).is_some(), "{kind:?}");
+        }
+        assert_eq!(Page::named("Settings"), Some(Page::Settings));
+        assert_eq!(Page::named("Nowhere"), None);
     }
 }
