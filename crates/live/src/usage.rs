@@ -261,18 +261,31 @@ mod tests {
         assert_eq!(now.since(before), Counts { cpu: 15, ..Counts::default() });
     }
 
+    /// Nanoseconds of processor time that this process has had.
+    fn own_time() -> u64 {
+        let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        // SAFETY: there is room for one time.
+        assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &raw mut t) }, 0);
+        t.tv_sec as u64 * 1_000_000_000 + t.tv_nsec as u64
+    }
+
     #[test]
     fn own_work_shows() {
         let mut tracker = Tracker::default();
+        let before = own_time();
         assert!(tracker.read(Also::default()).apps.is_empty());
-        let start = Instant::now();
-        while start.elapsed().as_millis() < 400 {
+        let start = own_time();
+        // By its own time and not by the clock, since the Mac may be busy.
+        while own_time() < start + 200_000_000 {
             std::hint::spin_loop();
         }
+        let end = own_time();
         let usage = tracker.read(Also::default());
+        let after = own_time();
         let me = std::process::id() as i32;
         let app = usage.apps.iter().find(|a| a.pids.contains(&me)).unwrap();
-        let share = app.used.cpu as f64 / 1e9 / usage.seconds;
-        assert!(share > 0.5, "{share}");
+        // What was measured lies between the time inside and around the readings.
+        let (least, most) = ((end - start) * 98 / 100, (after - before) * 102 / 100);
+        assert!((least..=most).contains(&app.used.cpu), "{least} {} {most}", app.used.cpu);
     }
 }
