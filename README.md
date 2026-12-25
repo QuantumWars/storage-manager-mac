@@ -81,16 +81,15 @@ storage-manager live [--json]
 
 ## What it costs
 
-Measured on an M1 Max, in percent of one of its ten cores:
+Measured on an M1 Max that was busy with other work, in percent of one of its ten cores:
 
 | Program | Processor | Memory |
 |---|---|---|
-| Menu bar, with four items and new figures every 5 seconds | about 0.6% | 19 MB |
-| Window on Overview | about 0.1% | 85 to 95 MB |
-| Window on Live | about 1.5% | a little more |
+| Menu bar, with four items and new figures every 5 seconds | 0.4 to 1.8%, mostly about 0.6% | 19 MB at the start, 26 MB after some use |
+| Window on Overview | 0 to 0.7%, once 2.5% | 92 MB at the start, 117 MB after some pages |
+| Window on Live | about 1.5% | the same |
 
-The window is a program of its own, so closing it gives all of its memory back. A third
-of that is the picture of the window itself on a Retina display.
+The window is a program of its own, so closing it gives all of its memory back.
 
 ## Code
 
