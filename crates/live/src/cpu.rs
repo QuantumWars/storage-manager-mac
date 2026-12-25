@@ -74,6 +74,11 @@ fn shares(before: Ticks, now: Ticks) -> [f32; 3] {
     [spent[0] as f32 / all, spent[1] as f32 / all, spent[3] as f32 / all]
 }
 
+/// Adds up shares. Rounding can put the sum of a full core just above 1.
+fn total(shares: [f32; 3]) -> f32 {
+    shares.iter().sum::<f32>().min(1.0)
+}
+
 impl Default for Reader {
     fn default() -> Reader {
         // The efficiency cores have the first numbers on Apple silicon.
@@ -95,12 +100,12 @@ impl Reader {
         let cores = parts
             .iter()
             .enumerate()
-            .map(|(i, p)| Core { load: p.iter().sum(), efficient: i < self.efficient })
+            .map(|(i, p)| Core { load: total(*p), efficient: i < self.efficient })
             .collect();
         let mut average = [0.0; 3];
         // SAFETY: there is room for three numbers.
         unsafe { libc::getloadavg(average.as_mut_ptr(), 3) };
-        Cpu { load: user + system, user, system, cores, average }
+        Cpu { load: total([user, system, 0.0]), user, system, cores, average }
     }
 }
 
@@ -119,6 +124,20 @@ mod tests {
         let now = [40, 125, 1025, 0];
         assert_eq!(shares(before, now), [0.5, 0.25, 0.0]);
         assert_eq!(shares(now, now), [0.0; 3]);
+    }
+
+    #[test]
+    fn a_full_core_is_never_above_one() {
+        let mut above = 0;
+        for user in 1..200 {
+            for system in 1..50 {
+                let s = shares([0; 4], [user, system, 0, 7]);
+                above += usize::from(s.iter().sum::<f32>() > 1.0);
+                assert!(total(s) <= 1.0, "{s:?}");
+            }
+        }
+        // Without the limit, some of these would be.
+        assert!(above > 0);
     }
 
     #[test]
