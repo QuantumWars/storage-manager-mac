@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+use live::disk::Health;
+use live::usage::Usage;
+use live::{Charge, Thermal};
 use memory::{Growth, Pressure};
 use shared::format;
 
@@ -12,6 +15,14 @@ const FINE: f64 = 0.07;
 /// Pressure is often critical for a moment, which is no problem.
 const CRITICAL_SECONDS: i64 = 60;
 const DAY: i64 = 86_400;
+/// Heat is often high for a moment, too.
+const HOT_SECONDS: i64 = 60;
+/// An app drains the battery if it keeps a whole core busy for this long.
+const DRAIN_SECONDS: i64 = 600;
+const BATTERY_LOW: u32 = 20;
+const BATTERY_ENOUGH: u32 = 80;
+/// Share of its promised life after which a disk is worn.
+const WORN: u8 = 90;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Alert {
@@ -26,6 +37,13 @@ pub struct Alerts {
     critical_since: Option<i64>,
     told_critical: bool,
     told_growth: HashMap<String, i64>,
+    hot_since: Option<i64>,
+    told_hot: bool,
+    told_worn: bool,
+    busy_since: HashMap<String, i64>,
+    told_drain: HashMap<String, i64>,
+    told_low: bool,
+    told_enough: bool,
 }
 
 pub fn is_low(free: u64, size: u64) -> bool {
@@ -62,6 +80,87 @@ impl Alerts {
             format!("{name} uses the most, {}.", format::memory(*bytes))
         });
         Some(Alert { id: "memory".into(), title: "Memory is almost used up".into(), text })
+    }
+
+    pub fn heat(&mut self, at: i64, thermal: Thermal, busiest: Option<&str>) -> Option<Alert> {
+        if thermal < Thermal::Hot {
+            self.hot_since = None;
+            self.told_hot &= thermal != Thermal::Fine;
+            return None;
+        }
+        let since = *self.hot_since.get_or_insert(at);
+        if self.told_hot || at - since < HOT_SECONDS {
+            return None;
+        }
+        self.told_hot = true;
+        let text = busiest.map_or(String::new(), |app| format!("{app} uses the processor most."));
+        Some(Alert { id: "heat".into(), title: "The Mac is hot and slows down".into(), text })
+    }
+
+    pub fn worn(&mut self, h: &Health) -> Option<Alert> {
+        let text = if h.warning || h.spare_percent < h.spare_least {
+            "The SSD reports a problem. Make a backup now.".to_owned()
+        } else if h.used_percent >= WORN {
+            format!("{}% of its promised life is used. Keep a backup.", h.used_percent)
+        } else {
+            return None;
+        };
+        let news = !std::mem::replace(&mut self.told_worn, true);
+        news.then(|| Alert { id: "worn".into(), title: "The SSD wears out".into(), text })
+    }
+
+    /// Looks at the use over the last minute, on battery only.
+    pub fn drain(&mut self, at: i64, on_battery: bool, usage: &Usage) -> Option<Alert> {
+        if !on_battery {
+            self.busy_since.clear();
+            return None;
+        }
+        let share = |cpu: u64| cpu as f64 / 1e9 / usage.seconds.max(1.0);
+        let busy = usage.apps.iter().filter(|a| share(a.used.cpu) >= 1.0);
+        let busy: HashMap<&str, f64> = busy.map(|a| (&*a.name, share(a.used.cpu))).collect();
+        self.busy_since.retain(|app, _| busy.contains_key(app.as_str()));
+        for (app, cores) in busy {
+            let since = *self.busy_since.entry(app.to_owned()).or_insert(at);
+            let told = self.told_drain.get(app).is_some_and(|told| at - told < DAY);
+            if at - since < DRAIN_SECONDS || told {
+                continue;
+            }
+            self.told_drain.insert(app.to_owned(), at);
+            return Some(Alert {
+                id: format!("drain {app}"),
+                title: format!("{app} drains the battery"),
+                text: format!(
+                    "It has kept {cores:.1} processor cores busy for over {} minutes.",
+                    DRAIN_SECONDS / 60
+                ),
+            });
+        }
+        None
+    }
+
+    /// One alert for a low battery, and one for a battery that has enough.
+    pub fn battery(&mut self, percent: u32, charge: Charge) -> (Option<Alert>, Option<Alert>) {
+        let tell = |told: &mut bool, now: bool, id: &str, title: String, text: &str| {
+            let news = now && !*told;
+            *told = now;
+            news.then(|| Alert { id: id.into(), title, text: text.into() })
+        };
+        let unplugged = charge == Charge::OnBattery;
+        let low = tell(
+            &mut self.told_low,
+            unplugged && percent <= BATTERY_LOW,
+            "battery low",
+            format!("{percent}% battery left"),
+            "Plug the Mac in soon.",
+        );
+        let enough = tell(
+            &mut self.told_enough,
+            !unplugged && percent >= BATTERY_ENOUGH,
+            "battery enough",
+            format!("The battery is at {percent}%"),
+            "Unplug the Mac now if you want to spare the battery.",
+        );
+        (low, enough)
     }
 
     /// At most once a day for each app.
@@ -132,5 +231,64 @@ mod tests {
         assert!(a.growth(3600, "Slack", &g).is_none());
         assert!(a.growth(3600, "Mail", &g).is_some());
         assert!(a.growth(DAY + 1, "Slack", &g).is_some());
+    }
+
+    #[test]
+    fn lasting_heat_is_told_once() {
+        let mut a = Alerts::default();
+        assert!(a.heat(0, Thermal::Hot, None).is_none());
+        assert!(a.heat(30, Thermal::Warm, None).is_none());
+        assert!(a.heat(40, Thermal::Critical, None).is_none());
+        let told = a.heat(100, Thermal::Hot, Some("Blender")).unwrap();
+        assert_eq!(told.text, "Blender uses the processor most.");
+        assert!(a.heat(110, Thermal::Warm, None).is_none());
+        assert!(a.heat(200, Thermal::Hot, None).is_none());
+        assert!(a.heat(300, Thermal::Hot, None).is_none());
+    }
+
+    #[test]
+    fn a_fine_disk_is_not_told() {
+        let mut a = Alerts::default();
+        let fine = Health { used_percent: 5, spare_percent: 100, spare_least: 99, ..Health::default() };
+        assert!(a.worn(&fine).is_none());
+        assert!(a.worn(&Health { used_percent: 93, ..fine }).is_some());
+        assert!(a.worn(&Health { warning: true, ..fine }).is_none());
+        assert!(Alerts::default().worn(&Health { spare_percent: 98, ..fine }).is_some());
+    }
+
+    #[test]
+    fn only_a_long_drain_on_battery_is_told() {
+        let usage = |cores: f64| Usage {
+            seconds: 60.0,
+            apps: vec![live::usage::App {
+                name: "Busy".into(),
+                path: "/x".into(),
+                is_app: true,
+                used: live::usage::Counts { cpu: (cores * 60e9) as u64, ..Default::default() },
+                pids: vec![1],
+            }],
+        };
+        let mut a = Alerts::default();
+        assert!(a.drain(0, true, &usage(1.6)).is_none());
+        assert!(a.drain(300, true, &usage(0.2)).is_none());
+        assert!(a.drain(360, true, &usage(1.6)).is_none());
+        assert!(a.drain(900, true, &usage(1.6)).is_none());
+        let told = a.drain(960, true, &usage(1.6)).unwrap();
+        assert_eq!(told.text, "It has kept 1.6 processor cores busy for over 10 minutes.");
+        assert!(a.drain(5000, true, &usage(1.6)).is_none());
+        let mut a = Alerts::default();
+        assert!(a.drain(0, false, &usage(2.0)).is_none());
+        assert!(a.drain(5000, false, &usage(2.0)).is_none());
+    }
+
+    #[test]
+    fn the_battery_is_told_at_both_ends() {
+        let mut a = Alerts::default();
+        assert_eq!(a.battery(50, Charge::OnBattery), (None, None));
+        assert!(a.battery(20, Charge::OnBattery).0.is_some());
+        assert!(a.battery(19, Charge::OnBattery).0.is_none());
+        assert_eq!(a.battery(19, Charge::Charging), (None, None));
+        assert!(a.battery(80, Charge::Charging).1.is_some());
+        assert!(a.battery(81, Charge::Held).1.is_none());
     }
 }
