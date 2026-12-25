@@ -9,6 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::artifacts::ArtifactKind;
 use crate::bulk::{self, Buffer, Kind};
@@ -16,7 +17,7 @@ use crate::bulk::{self, Buffer, Kind};
 /// Files of at least this size get their own node.
 pub const FILE_NODE_MIN: u64 = 1 << 20;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sizes {
     /// Blocks on disk, with each hard link and each full clone counted once.
     pub on_disk: u64,
@@ -45,14 +46,14 @@ impl Sizes {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct FileId {
     pub dev: i32,
     pub inode: u64,
     pub clone_id: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Node {
     pub name: OsString,
     pub sizes: Sizes,
@@ -80,7 +81,7 @@ impl Node {
 }
 
 /// A folder in a project that a tool can make again.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Artifact {
     pub kind: ArtifactKind,
     pub path: PathBuf,
@@ -96,6 +97,7 @@ pub struct Progress {
     pub cancel: AtomicBool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Scan {
     pub root: PathBuf,
     pub tree: Node,

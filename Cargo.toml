@@ -13,6 +13,7 @@ scan = { path = "crates/scan" }
 clean = { path = "crates/clean" }
 memory = { path = "crates/memory" }
 store = { path = "crates/store" }
+shared = { path = "crates/shared" }
 libc = "0.2"
 rayon = "1.12"
 
@@ -20,5 +21,4 @@ rayon = "1.12"
 opt-level = 1
 
 [profile.release]
-lto = "thin"
 strip = "debuginfo"

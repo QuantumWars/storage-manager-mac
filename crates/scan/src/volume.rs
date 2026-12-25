@@ -3,9 +3,9 @@
 use std::io;
 use std::process::Command;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Volume {
     pub name: String,
     pub role: String,
@@ -13,7 +13,7 @@ pub struct Volume {
     pub used: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Container {
     pub size: u64,
     pub free: u64,

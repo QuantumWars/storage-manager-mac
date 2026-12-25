@@ -1,0 +1,17 @@
+[package]
+name = "storage-manager-menu"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+memory.workspace = true
+scan.workspace = true
+shared.workspace = true
+store.workspace = true
+block2 = "0.6.2"
+objc2 = "0.6.5"
+objc2-foundation = "0.3.2"
+objc2-user-notifications = "0.3.2"
+tray-icon = "0.29"
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }

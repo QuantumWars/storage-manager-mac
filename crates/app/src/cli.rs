@@ -5,6 +5,8 @@ use std::process::ExitCode;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
+use crate::format::size;
+use crate::paths::home;
 use scan::{Ledger, Node, Progress, Scan, display_path, volume};
 
 const HELP: &str = "\
@@ -13,20 +15,6 @@ Usage: storage-manager <command>
   scan [FOLDER] [--json]   explain what uses the disk, or one folder
   clean --dry-run          list what could be cleaned. Clean in the app's window
 ";
-
-pub fn size(bytes: u64) -> String {
-    let b = bytes as f64;
-    match bytes {
-        0..1_000 => format!("{bytes} B"),
-        1_000..999_500 => format!("{:.0} KB", b / 1e3),
-        999_500..999_500_000 => format!("{:.0} MB", b / 1e6),
-        _ => format!("{:.1} GB", b / 1e9),
-    }
-}
-
-pub fn home() -> PathBuf {
-    std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from)
-}
 
 pub fn run(args: &[String]) -> ExitCode {
     // End quietly if the reader of a pipe closes it, as other tools do.
@@ -166,7 +154,7 @@ fn scan_folder(folder: &Path) -> std::io::Result<()> {
 
 fn dry_run() -> std::io::Result<()> {
     use clean::{Verdict, explain};
-    let home = clean::true_path(&home())?;
+    let home = home();
     let (scan, _) = scan_with_progress(&home)?;
     let plan = clean::propose(&scan, &home, &clean::Running::now());
     let mut group = None;
