@@ -1,7 +1,8 @@
 # Storage Manager
 
-Shows what uses the storage and the memory of this Mac, and helps to clean up
-safely. Written in Rust, for one Mac with Apple silicon.
+Shows what uses the storage, the memory, the processor, the network and the battery
+of this Mac, and helps to clean up safely. Written in Rust, for one Mac with Apple
+silicon.
 
 ## Install
 
@@ -22,17 +23,38 @@ Mail, Messages and many other apps, and shows that part as "Not readable".
 | Storage map | Shows folders as areas. Click to open one, right-click for Finder and Trash |
 | Clean up | Lists caches and build folders, with the space that each would really free |
 | Redundant files | Finds exact duplicates, large old files and leftovers of removed apps |
-| Memory | Shows memory pressure, swap, and each app with all of its helpers |
 | History | Shows what grew since an earlier scan, and every cleanup |
+| Live | Shows everything below at a glance |
+| Processor | Shows the load of each core, the graphics and the busiest apps |
+| Memory | Shows memory pressure, swap, and each app with all of its helpers |
+| Disk activity | Shows reads and writes, what each app wrote, and how worn the SSD is |
+| Network | Shows the speed, the connection, and what each app sent and received |
+| Battery | Shows health, power, what keeps the Mac awake, and Bluetooth devices |
+| Sensors | Shows temperatures, fans and power. It reads them and controls nothing |
+| Settings | Chooses the menu bar items, the alerts, and the start at login |
 
-The menu bar item shows the free space, the memory pressure and the largest apps.
-It warns when space or memory runs out, or when an app keeps growing.
+Charts show the last minutes, 24 hours, 7 days or 30 days. The longer ones fill up
+while the menu bar program runs. It keeps figures for 30 days, and the use of each
+app for 90 days.
 
-There are two commands as well. Neither changes anything.
+### Menu bar
+
+There can be up to eight items: disk space, processor, graphics, memory, network,
+disk activity, battery and temperature. Disk space, processor, memory and network are
+on at the start. On a Mac with a notch, too many items hide each other.
+
+Alerts tell when space or memory runs out, an app keeps growing or drains the
+battery, the Mac is so hot that it slows down, or the SSD wears out. Two more, for a
+battery at 20% and at 80%, are off at the start.
+
+### Commands
+
+None of them changes anything.
 
 ```sh
 storage-manager scan [FOLDER] [--json]
 storage-manager clean --dry-run
+storage-manager live [--json]
 ```
 
 ## What it never does
@@ -44,6 +66,7 @@ storage-manager clean --dry-run
 - It leaves a cache alone while its app runs.
 - It keeps one copy of each duplicate.
 - It never asks for the admin password and never "frees RAM".
+- It sends nothing over the network.
 
 ## Code
 
@@ -53,10 +76,11 @@ storage-manager clean --dry-run
 | `scan` | Reads the disk and measures sizes, with clones and hard links in mind |
 | `clean` | Lists what can go, checks each item again and removes it |
 | `memory` | Reads pressure, swap and the memory of each app |
-| `store` | Keeps scans, cleanups and memory samples in SQLite |
-| `shared` | Paths and number formats |
+| `live` | Reads the processor, graphics, disk, network, battery and sensors |
+| `store` | Keeps scans, cleanups, memory samples and live figures in SQLite |
+| `shared` | Paths, settings and number formats |
 | `app` | The window and the commands |
-| `menu` | The menu bar item |
+| `menu` | The menu bar items and the alerts |
 
 `rules` has no dependencies and no `unsafe` code, so that
 [Rattle](https://github.com/anthropics/rattle) can check it. Rattle runs only on
@@ -67,7 +91,12 @@ are in `~/Library/Caches/storage-manager-build`.
 
 ```sh
 cargo test --workspace
-storage-manager --shoot FOLDER   # pictures of every page
+storage-manager --shoot FOLDER        # pictures of every page
+storage-manager-menu --show FOLDER    # text and pictures of every menu bar item
+cargo run --release -p live --example compare   # figures next to those of macOS
+cargo run --release -p live --example cost      # processor time of each reading
 ```
 
-The research behind the design is in [docs/research.md](docs/research.md).
+The research behind the design is in [docs/research.md](docs/research.md), and the plan
+of the live monitor in [docs/monitor.md](docs/monitor.md). The monitor is inspired by
+[Stats](https://github.com/exelban/stats).
