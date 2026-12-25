@@ -22,6 +22,8 @@ pub struct Sizes {
     pub on_disk: u64,
     /// Blocks on disk as `du` counts them, so clones count every time.
     pub allocated: u64,
+    /// What a deletion is sure to free, since nothing else shares it.
+    pub private: u64,
     /// Length of the contents.
     pub logical: u64,
     /// Contents that are only in iCloud.
@@ -35,6 +37,7 @@ impl Sizes {
     pub fn add(&mut self, o: &Sizes) {
         self.on_disk += o.on_disk;
         self.allocated += o.allocated;
+        self.private += o.private;
         self.logical += o.logical;
         self.cloud_only += o.cloud_only;
         self.files += o.files;
@@ -186,6 +189,7 @@ impl Walk<'_> {
                 if first {
                     s.allocated = e.allocated;
                     let shared = e.allocated - e.private;
+                    s.private = if e.links < 2 { e.private } else { 0 };
                     // Which of the clones is charged depends on the order of
                     // the walk. The total does not.
                     let charge = shared == 0

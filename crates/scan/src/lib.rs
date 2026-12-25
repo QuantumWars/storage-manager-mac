@@ -1,8 +1,9 @@
 //! Finds out what uses the disk, with numbers that add up.
 
 pub mod artifacts;
-mod bulk;
+pub mod bulk;
 pub mod ledger;
+pub mod measure;
 pub mod volume;
 pub mod walk;
 

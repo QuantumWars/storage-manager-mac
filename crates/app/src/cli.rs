@@ -11,6 +11,7 @@ const HELP: &str = "\
 Usage: storage-manager <command>
 
   scan [FOLDER] [--json]   explain what uses the disk, or one folder
+  clean --dry-run          list what could be cleaned. Clean in the app's window
 ";
 
 pub fn size(bytes: u64) -> String {
@@ -28,12 +29,16 @@ pub fn home() -> PathBuf {
 }
 
 pub fn run(args: &[String]) -> ExitCode {
+    // End quietly if the reader of a pipe closes it, as other tools do.
+    // SAFETY: no other thread runs yet, and this is the default action.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     let flags: Vec<&str> = args.iter().map(String::as_str).filter(|a| a.starts_with("--")).collect();
     let words: Vec<&str> =
         args.iter().map(String::as_str).filter(|a| !a.starts_with("--")).collect();
     let done = match words.as_slice() {
         ["scan"] => scan_disk(flags.contains(&"--json")),
         ["scan", folder] => scan_folder(Path::new(folder)),
+        ["clean"] if flags.contains(&"--dry-run") => dry_run(),
         _ => {
             print!("{HELP}");
             return ExitCode::from(2);
@@ -156,5 +161,39 @@ fn scan_folder(folder: &Path) -> std::io::Result<()> {
         took.as_secs_f64(),
         t.unreadable
     );
+    Ok(())
+}
+
+fn dry_run() -> std::io::Result<()> {
+    use clean::{Verdict, explain};
+    let home = clean::true_path(&home())?;
+    let (scan, _) = scan_with_progress(&home)?;
+    let plan = clean::propose(&scan, &home, &clean::Running::now());
+    let mut group = None;
+    for item in &plan.items {
+        if group != Some(item.group) {
+            println!("\n{}\n  {}", item.group.label(), item.group.explain());
+            group = Some(item.group);
+        }
+        let tick = if item.suggested { "[x]" } else { "[ ]" };
+        println!("{:>9}  {tick} {}", size(item.frees), item.title);
+        if item.bytes > item.frees + item.bytes / 10 {
+            println!("               The rest of its {} is shared with other files", size(item.bytes));
+        }
+        if let Verdict::Refuse(r) = item.verdict {
+            println!("               {}. {}", explain(r), item.note);
+        } else if !item.note.is_empty() {
+            println!("               {}", item.note);
+        }
+    }
+    let ticked: Vec<_> = plan.items.iter().filter(|i| i.suggested).collect();
+    let paths: Vec<PathBuf> = ticked.iter().map(|i| i.target.path.clone()).collect();
+    println!(
+        "\nTicked: {} items, {} on disk. Deleting them would free {}.",
+        ticked.len(),
+        size(ticked.iter().map(|i| i.bytes).sum()),
+        size(scan::measure::freed_by(&paths))
+    );
+    println!("Nothing was changed.");
     Ok(())
 }

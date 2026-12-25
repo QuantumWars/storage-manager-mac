@@ -146,3 +146,23 @@ fn a_projects_age_ignores_its_build_output() {
     let s = scan(dir.path());
     assert_eq!(s.artifacts[0].project_newest, 1_000_000_000);
 }
+
+#[test]
+fn a_deletion_frees_only_what_nothing_else_shares() {
+    let dir = tempfile::tempdir().unwrap();
+    let [one, two] = ["one", "two"].map(|n| dir.path().join(n));
+    for d in [&one, &two] {
+        fs::create_dir(d).unwrap();
+    }
+    write(&one.join("own"), 2 * MB, 1);
+    write(&one.join("cloned"), 4 * MB, 2);
+    clone(&one.join("cloned"), &two.join("cloned"));
+    write(&one.join("linked"), 3 * MB, 3);
+    fs::hard_link(one.join("linked"), two.join("linked")).unwrap();
+
+    use scan::measure::freed_by;
+    near(freed_by(&[one.clone()]), 2 * MB);
+    near(freed_by(&[two.clone()]), 0);
+    near(freed_by(&[one.clone(), two]), 9 * MB);
+    near(scan(&one).tree.sizes.private, 2 * MB);
+}
