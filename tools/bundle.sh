@@ -75,6 +75,11 @@ if [[ -e "$target" ]]; then
     exit 1
   fi
   pkill -f "$target/Contents/" || true
+  # macOS can't open the new one while the old one still quits.
+  for _ in {1..50}; do
+    pgrep -qf "$target/Contents/" || break
+    sleep 0.1
+  done
   rm -rf "$target"
 fi
 mkdir -p "$HOME/Applications"
