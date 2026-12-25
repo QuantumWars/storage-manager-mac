@@ -51,8 +51,8 @@ unsafe extern "C" {
 }
 
 /// Watts by part, and the clock speed of the cores that did something, in MHz.
-/// Newer versions of macOS don't move some counters for normal apps. Those parts
-/// are `None`, and so is a part that did nothing yet.
+/// Newer versions of macOS move some counters only now and then for normal apps.
+/// Those parts are `None`, and so is a part that did nothing yet.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Power {
     pub cpu: Option<f64>,
@@ -72,9 +72,21 @@ pub struct Reader {
     speeds: [Vec<f64>; 2],
     /// The parts whose counters moved since the start.
     counted: [bool; PARTS],
+    /// The parts whose counters moved at the last reading.
+    moved: [bool; PARTS],
 }
 
 const PARTS: usize = 4;
+/// These parts always use some power, so their counters move all the time or
+/// can't be used. The others can rest.
+const NEVER_REST: [bool; PARTS] = [true, false, false, true];
+
+/// The power of a part, if its counter can be trusted. One that stood still and
+/// then jumps holds the energy of a long time, and not of the last seconds.
+fn trusted(watts: f64, never_rests: bool, moved_before: bool, counted: bool) -> Option<f64> {
+    let ok = if never_rests { watts > 0.0 && moved_before } else { counted };
+    ok.then_some(watts)
+}
 
 /// Processor, graphics, Neural Engine or memory.
 fn part(name: &str) -> Option<usize> {
@@ -150,8 +162,9 @@ impl Reader {
                 return None;
             }
             let speeds = [speeds("voltage-states1-sram"), speeds("voltage-states5-sram")];
-            let counted = [false; PARTS];
-            let mut reader = Reader { subscription, channels, before: None, speeds, counted };
+            let (counted, moved) = ([false; PARTS], [false; PARTS]);
+            let mut reader =
+                Reader { subscription, channels, before: None, speeds, counted, moved };
             reader.before = Some((reader.sample()?, Instant::now()));
             Some(reader)
         }
@@ -207,7 +220,8 @@ impl Reader {
         for (counted, watts) in self.counted.iter_mut().zip(watts) {
             *counted |= watts > 0.0;
         }
-        let part = |i: usize| self.counted[i].then_some(watts[i]);
+        let moved = std::mem::replace(&mut self.moved, watts.map(|w| w > 0.0));
+        let part = |i: usize| trusted(watts[i], NEVER_REST[i], moved[i], self.counted[i]);
         Some(Power {
             cpu: part(0),
             gpu: part(1),
@@ -250,6 +264,17 @@ mod tests {
         assert!(speed(&states([0, 100, 0, 0]), &[600.0, 3000.0]).is_none());
         // A table that does not fit the states says nothing.
         assert!(speed(&states([0, 0, 1, 1]), &[600.0]).is_none());
+    }
+
+    #[test]
+    fn a_counter_that_jumps_is_not_trusted() {
+        // The energy of minutes, in the two seconds of one reading.
+        assert_eq!(trusted(2589.6, true, false, true), None);
+        assert_eq!(trusted(0.0, true, true, true), None);
+        assert_eq!(trusted(12.0, true, true, true), Some(12.0));
+        // Graphics may do nothing for a while.
+        assert_eq!(trusted(0.0, false, false, true), Some(0.0));
+        assert_eq!(trusted(0.0, false, false, false), None);
     }
 
     #[test]
